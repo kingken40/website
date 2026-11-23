@@ -172,6 +172,134 @@ test('mobile recognition submits captured words on end or error without sending 
     assert.strictEqual(submissions[submissions.length - 1], 'words before playback');
 });
 
+test('desktop continuous listening joins recognition segments and waits for a pause', () => {
+    const submissions = [];
+    const timers = [];
+    let now = 0;
+    let nextTimer = 0;
+    let restart;
+    let stops = 0;
+    let recreations = 0;
+    const sandbox = load(`
+        let recognition = {}, isListening = false, hotkeyListening = false, hotkeyReleasePendingStart = false;
+        let alwaysListeningHotkeyMode = true, alwaysListeningTurnActive = true, isWakeListening = false;
+        let wakeWordEnabled = false, pttReleaseMode = false, speechInterruptListeningMode = false;
+        let interruptListeningEnabled = false, isWakeWordSession = false, pendingTranscript = '', lastInterimTranscript = '';
+        let hasVoicePermission = true, IS_TOUCH_PHONE = false, IS_IOS_SPEECH = false, isSpeechOutputActive = false;
+        ${slice(voiceSrc, 'function joinTranscriptParts', 'function recreateRecognition')}
+        setupSpeechRecognition();
+        window.testRecognition = recognition;
+        window.nextTurn = () => { alwaysListeningHotkeyMode = true; alwaysListeningTurnActive = true; pendingTranscript = ''; lastInterimTranscript = ''; };
+        window.disable = () => { alwaysListeningHotkeyMode = false; clearDesktopTurnTimers(); desktopTurnText = ''; pendingTranscript = ''; lastInterimTranscript = ''; };
+    `, {
+        navigator: { language: 'en-US' }, console: { log() {}, warn() {}, error() {} },
+        updateVoiceUI() {}, updateVoiceStatus() {}, showVoiceNotification() {},
+        pickBestTranscript: result => result[0].transcript,
+        handleInterruptCaptureResult: () => false,
+        isSpeechOutputBusy: () => false,
+        isMicMutedForSpeech: () => false, isAssistantEchoTranscript: () => false,
+        getAlwaysListeningStatus: () => 'Listening',
+        submitVoiceTranscript: text => submissions.push(text),
+        recreateRecognition: () => { recreations++; },
+        startAlwaysListeningTurn: () => restart(),
+        setTimeout: (fn, delay) => { const timer = { id: ++nextTimer, fn, at: now + delay }; timers.push(timer); return timer.id; },
+        clearTimeout: id => { const timer = timers.find(item => item.id === id); if (timer) timer.cancelled = true; }
+    });
+    const recognition = sandbox.window.testRecognition;
+    recognition.stop = () => { stops++; };
+    recognition.abort = () => {};
+    restart = () => { sandbox.window.nextTurn(); recognition.onstart(); };
+    const advance = ms => {
+        const target = now + ms;
+        while (true) {
+            const timer = timers.filter(item => !item.cancelled && item.at <= target).sort((a, b) => a.at - b.at)[0];
+            if (!timer) break;
+            timer.cancelled = true;
+            now = timer.at;
+            timer.fn();
+        }
+        now = target;
+    };
+    const say = (text, isFinal) => {
+        const result = [{ transcript: text }];
+        result.isFinal = isFinal;
+        recognition.onresult({ resultIndex: 0, results: [result] });
+    };
+    recognition.onstart();
+    say('Can you hear me', true);
+    recognition.onend();
+    advance(1000);
+    assert.deepStrictEqual(submissions, []);
+    recognition.onspeechstart();
+    say('very very clearly', false);
+    advance(3000);
+    assert.deepStrictEqual(submissions, [], 'speech in progress must not be sent');
+    say('very very clearly please', true);
+    recognition.onspeechend();
+    advance(2799);
+    assert.strictEqual(stops, 0);
+    advance(1);
+    assert.strictEqual(stops, 1);
+    say('very very clearly please now', true);
+    recognition.onend();
+    assert.deepStrictEqual(submissions, ['Can you hear me very very clearly please now']);
+    advance(5000);
+    assert.strictEqual(submissions.length, 1);
+
+    sandbox.window.nextTurn();
+    recognition.onstart();
+    say('Keep the earlier words', false);
+    recognition.onerror({ error: 'no-speech' });
+    recognition.onend();
+    advance(2800);
+    recognition.onend();
+    assert.strictEqual(submissions[1], 'Keep the earlier words');
+
+    sandbox.window.nextTurn();
+    recognition.onstart();
+    say('words before the error', false);
+    recognition.onerror({ error: 'network' });
+    recognition.onend();
+    assert.strictEqual(submissions[2], 'words before the error');
+    sandbox.window.nextTurn();
+    recognition.onstart();
+    say('do not send when disabled', false);
+    sandbox.window.disable();
+    advance(5000);
+    assert.strictEqual(submissions.length, 3);
+
+    sandbox.window.nextTurn();
+    recognition.onstart();
+    say('finish even if the browser stalls', true);
+    recognition.onerror({ error: 'no-speech' });
+    advance(4300);
+    assert.strictEqual(submissions[3], 'finish even if the browser stalls');
+    assert.strictEqual(recreations, 1);
+    assert.strictEqual(recognition.onend, null);
+});
+
+test('continuous recognition stays enabled on desktop and unchanged on mobile', () => {
+    const source = slice(voiceSrc, 'function startAlwaysListeningTurn()', 'function setupPushToTalkHotkey()');
+    for (const isPhone of [false, true]) {
+        const recognition = { start() {} };
+        const sandbox = load(`
+            let alwaysListeningHotkeyMode = true, hasVoicePermission = true, alwaysListeningTurnActive = false;
+            let isListening = false, isSpeaking = false, isSpeechOutputActive = false;
+            let pendingTranscript = '', lastInterimTranscript = '', speechInterruptListeningMode = false;
+            let alwaysListeningTurnStartedAt = 0, isWakeWordSession = false;
+            ${source}
+        `, {
+            recognition, IS_TOUCH_PHONE: isPhone,
+            hasUsableVoiceRecognition: () => true,
+            isWithinEchoTail: () => false,
+            setupSpeechRecognition() {}, updateVoiceStatus() {},
+            getAlwaysListeningStatus: () => 'Listening'
+        });
+        sandbox.startAlwaysListeningTurn();
+        assert.strictEqual(recognition.continuous, !isPhone);
+    }
+});
+
 test('mobile microphone shows permission failure and starts on a retry tap', async () => {
     const listeners = {};
     const timers = [];
@@ -415,7 +543,7 @@ test('iPhone watchdog and barge-in monitor do not reopen the mic during playback
         let isListening = false, alwaysListeningTurnStartedAt = 0;
         ${slice(voiceSrc, 'let alwaysListeningWatchdog =', 'function startAlwaysListeningTurn()')}
     `, {
-        IS_IOS_SPEECH: true,
+        IS_IOS_SPEECH: true, IS_TOUCH_PHONE: true,
         isSpeechOutputBusy: () => true,
         setInterval: fn => { tick = fn; return 1; },
         startAlwaysListeningTurn: () => { restarts++; }

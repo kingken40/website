@@ -3,6 +3,7 @@
 ## Controls
 
 - **Voice:** On desktop, hold **R** or a microphone button while speaking, then release to send. Press **R+T** to toggle continuous listening. On mobile, tap the microphone to start or retry listening; tap again to mute.
+- Desktop continuous listening waits about 2.8 seconds after speech before sending; releasing push-to-talk still sends immediately.
 - Voice recognition requires a supported browser, microphone permission, and typically an internet connection. Open the page over **HTTPS** (or localhost); if recognition is unavailable, check browser permissions or try a browser with speech recognition support. Text chat remains available.
 - On mobile, the status shows when the microphone is starting, listening, or unavailable. If it reports a permission or speech-service error, check the device and browser settings or connection, then tap **Start mic** to retry.
 - On iPhone, tap a mobile control to enable spoken replies. Tap a word in a response to read from that point using the browser voice. The local voice bridge defaults off on iPhone, but can be enabled in settings.

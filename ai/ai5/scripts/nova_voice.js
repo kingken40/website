@@ -373,7 +373,8 @@ function rememberSpokenText(text) {
 }
 
 // True only while the user is actually mid-utterance; an open always-listening mic alone is not speech
-window.isUserMidSpeech = () => !!(interruptCapture || pendingTranscript || lastInterimTranscript || groqRecordingActive);
+window.isUserMidSpeech = () => !!(interruptCapture || pendingTranscript || lastInterimTranscript ||
+    (!IS_TOUCH_PHONE && desktopTurnText) || groqRecordingActive);
 // Assigning window.isSpeechOutputBusy replaces the global function declaration below, so export it directly
 window.isSpeechOutputBusy = isSpeechOutputBusy;
 
@@ -920,6 +921,78 @@ function consumeVoiceTurnTranscript() {
     return transcript;
 }
 
+const DESKTOP_TURN_SILENCE_MS = 2800;
+let desktopTurnText = '';
+let desktopTurnTimer = null;
+let desktopTurnStopTimer = null;
+let desktopTurnRestartTimer = null;
+let desktopTurnFinishing = false;
+let desktopSpeechInProgress = false;
+
+function clearDesktopTurnTimers() {
+    if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
+    if (desktopTurnStopTimer) clearTimeout(desktopTurnStopTimer);
+    if (desktopTurnRestartTimer) clearTimeout(desktopTurnRestartTimer);
+    desktopTurnTimer = null;
+    desktopTurnStopTimer = null;
+    desktopTurnRestartTimer = null;
+}
+
+function appendDesktopTurnSegment() {
+    desktopTurnText = joinTranscriptParts(desktopTurnText, consumeVoiceTurnTranscript());
+}
+
+function finishDesktopTurn() {
+    if (!desktopTurnFinishing) return;
+    clearDesktopTurnTimers();
+    desktopTurnFinishing = false;
+    desktopSpeechInProgress = false;
+    alwaysListeningTurnActive = false;
+    isListening = false;
+    window.isListening = false;
+    appendDesktopTurnSegment();
+    const transcript = desktopTurnText;
+    desktopTurnText = '';
+    if (!transcript || !alwaysListeningHotkeyMode) return;
+    isWakeWordSession = true;
+    window.isWakeWordSession = true;
+    updateVoiceStatus('Processing command...');
+    submitVoiceTranscript(transcript);
+}
+
+function scheduleDesktopTurnSubmission() {
+    if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
+    desktopTurnTimer = null;
+    if (desktopTurnFinishing || desktopSpeechInProgress ||
+        !joinTranscriptParts(desktopTurnText, pendingTranscript, lastInterimTranscript)) return;
+    desktopTurnTimer = setTimeout(() => {
+        desktopTurnTimer = null;
+        if (!alwaysListeningHotkeyMode || desktopSpeechInProgress) return;
+        desktopTurnFinishing = true;
+        if (alwaysListeningTurnActive && recognition) {
+            try {
+                recognition.stop();
+                desktopTurnStopTimer = setTimeout(() => {
+                    if (!desktopTurnFinishing) return;
+                    const stalled = recognition;
+                    stalled.onend = null;
+                    stalled.onerror = null;
+                    stalled.onresult = null;
+                    try { stalled.abort(); } catch (error) {
+                        console.warn('🎤 Could not abort stalled recognition:', error);
+                    }
+                    recreateRecognition(true);
+                    finishDesktopTurn();
+                }, 1500);
+                return;
+            } catch (error) {
+                console.warn('🎤 Could not stop desktop recognition:', error);
+            }
+        }
+        finishDesktopTurn();
+    }, DESKTOP_TURN_SILENCE_MS);
+}
+
 // Mobile browsers sometimes re-send a final result already captured; ignore exact repeats.
 function isRepeatedTranscript(existing, incoming) {
     const a = String(existing || '').trim().toLowerCase();
@@ -934,6 +1007,19 @@ function setupSpeechRecognition() {
     recognition.interimResults = true;
     recognition.lang = navigator.language || 'en-US';
     recognition.maxAlternatives = 5;
+
+    recognition.onspeechstart = function() {
+        if (IS_TOUCH_PHONE || !alwaysListeningHotkeyMode || !alwaysListeningTurnActive || desktopTurnFinishing) return;
+        desktopSpeechInProgress = true;
+        if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
+        desktopTurnTimer = null;
+    };
+
+    recognition.onspeechend = function() {
+        if (IS_TOUCH_PHONE || !alwaysListeningHotkeyMode || !alwaysListeningTurnActive || desktopTurnFinishing) return;
+        desktopSpeechInProgress = false;
+        scheduleDesktopTurnSubmission();
+    };
     
     recognition.onstart = function() {
         console.log('🎤 Voice recognition started');
@@ -1007,6 +1093,25 @@ function setupSpeechRecognition() {
         // R+T mode: process one natural turn, then wait for response to finish
         // and resume listening in restoreWakeListeningAfterResponse.
         if (alwaysListeningHotkeyMode && alwaysListeningTurnActive) {
+            if (!IS_TOUCH_PHONE) {
+                alwaysListeningTurnActive = false;
+                isListening = false;
+                window.isListening = false;
+                desktopSpeechInProgress = false;
+                appendDesktopTurnSegment();
+                if (desktopTurnFinishing) {
+                    finishDesktopTurn();
+                } else {
+                    if (!desktopTurnTimer) scheduleDesktopTurnSubmission();
+                    desktopTurnRestartTimer = setTimeout(() => {
+                        desktopTurnRestartTimer = null;
+                        if (alwaysListeningHotkeyMode && !alwaysListeningTurnActive && !desktopTurnFinishing) {
+                            startAlwaysListeningTurn();
+                        }
+                    }, 150);
+                }
+                return;
+            }
             alwaysListeningTurnActive = false;
             isListening = false;
             window.isListening = false;
@@ -1115,6 +1220,26 @@ function setupSpeechRecognition() {
         }
 
         if (alwaysListeningHotkeyMode) {
+            if (!IS_TOUCH_PHONE && alwaysListeningTurnActive) {
+                if (recognitionError === 'no-speech' || recognitionError === 'aborted') {
+                    desktopSpeechInProgress = false;
+                    scheduleDesktopTurnSubmission();
+                    return;
+                }
+                clearDesktopTurnTimers();
+                desktopTurnFinishing = true;
+                const hasTranscript = !!joinTranscriptParts(desktopTurnText, pendingTranscript, lastInterimTranscript);
+                showVoiceNotification(hasTranscript
+                    ? `Voice recognition error: ${recognitionError}. Captured words will be sent.`
+                    : `Voice recognition error: ${recognitionError}. Please try again.`, 5000);
+                finishDesktopTurn();
+                if (!hasTranscript) {
+                    setTimeout(() => {
+                        if (alwaysListeningHotkeyMode && !isListening) startAlwaysListeningTurn();
+                    }, 1200);
+                }
+                return;
+            }
             alwaysListeningTurnActive = false;
             if (IS_TOUCH_PHONE) {
                 const transcript = consumeVoiceTurnTranscript();
@@ -1253,10 +1378,10 @@ function setupSpeechRecognition() {
     recognition.onresult = function(event) {
         let finalTranscript = '';
         let interimTranscript = '';
-        const mobileTurn = IS_TOUCH_PHONE && alwaysListeningHotkeyMode && alwaysListeningTurnActive;
+        const continuousTurn = alwaysListeningHotkeyMode && alwaysListeningTurnActive;
         
-        // The result list includes prior finals; rebuild mobile turns so revised interim text and repeated words survive.
-        for (let i = mobileTurn ? 0 : event.resultIndex; i < event.results.length; i++) {
+        // Rebuild continuous turns from the result list so revisions and repeated words survive.
+        for (let i = continuousTurn ? 0 : event.resultIndex; i < event.results.length; i++) {
             const transcript = pickBestTranscript(event.results[i]);
             
             if (event.results[i].isFinal) {
@@ -1281,7 +1406,7 @@ function setupSpeechRecognition() {
         if (isAssistantEchoTranscript(finalTranscript)) finalTranscript = '';
         if (isAssistantEchoTranscript(interimTranscript)) interimTranscript = '';
         if (!finalTranscript && !interimTranscript) {
-            if (mobileTurn) {
+            if (continuousTurn) {
                 pendingTranscript = '';
                 lastInterimTranscript = '';
             }
@@ -1308,10 +1433,11 @@ function setupSpeechRecognition() {
             if (interimTranscript) {
                 updateVoiceStatus(`Listening: "${interimTranscript}"`);
             }
-        } else if (mobileTurn) {
+        } else if (continuousTurn) {
             pendingTranscript = finalTranscript;
             lastInterimTranscript = interimTranscript;
-            updateVoiceStatus(`Listening: "${joinTranscriptParts(finalTranscript, interimTranscript)}"`);
+            updateVoiceStatus(`Listening: "${joinTranscriptParts(IS_TOUCH_PHONE ? '' : desktopTurnText, finalTranscript, interimTranscript)}"`);
+            if (!IS_TOUCH_PHONE) scheduleDesktopTurnSubmission();
         } else {
             // Push-to-talk mode - accumulate transcript while button is held
             if (finalTranscript) {
@@ -3717,6 +3843,14 @@ async function startHotkeyListeningDuringSpeech() {
 
 async function toggleAlwaysListeningMode() {
     if (alwaysListeningHotkeyMode) {
+        if (!IS_TOUCH_PHONE) {
+            clearDesktopTurnTimers();
+            desktopTurnText = '';
+            pendingTranscript = '';
+            lastInterimTranscript = '';
+            desktopTurnFinishing = false;
+            desktopSpeechInProgress = false;
+        }
         alwaysListeningHotkeyMode = false;
         alwaysListeningTurnActive = false;
         window.alwaysListeningHotkeyMode = false;
@@ -3779,6 +3913,7 @@ function startAlwaysListeningWatchdog() {
             alwaysListeningWatchdog = null;
             return;
         }
+        if (!IS_TOUCH_PHONE && (desktopTurnFinishing || (desktopTurnTimer && !isListening))) return;
         if (IS_IOS_SPEECH && isSpeechOutputBusy()) return;
         if (alwaysListeningTurnActive && !isListening && Date.now() - alwaysListeningTurnStartedAt > 4000) {
             startAlwaysListeningTurn();
@@ -3807,6 +3942,7 @@ function startAlwaysListeningTurn() {
     }
 
     if (isListening || alwaysListeningTurnActive) {
+        if (!IS_TOUCH_PHONE && (desktopTurnFinishing || (desktopTurnTimer && !isListening))) return;
         // A turn flagged active while the recognizer is not running is stale; recover instead of staying deaf
         if (!isListening && alwaysListeningTurnActive && Date.now() - alwaysListeningTurnStartedAt > 4000) {
             console.warn('🎙️ Recovering stale always-listening turn');
@@ -3828,7 +3964,7 @@ function startAlwaysListeningTurn() {
     window.isWakeWordSession = true;
     updateVoiceStatus(getAlwaysListeningStatus());
     try {
-        recognition.continuous = false;
+        recognition.continuous = !IS_TOUCH_PHONE;
         recognition.interimResults = true;
         recognition.start();
         console.log('🎙️ Always-listening turn started');
