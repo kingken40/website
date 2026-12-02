@@ -153,8 +153,11 @@
                 body: JSON.stringify(body)
             });
             const data = await response.json().catch(() => ({}));
-            if (response.ok && String(data.success) === 'true') return true;
-            lastError = new Error(data.error || data.message || ('Request failed (' + response.status + ')'));
+            if (response.ok && (data.success === true || String(data.success) === 'true' || data.ok === true)) return true;
+            const errorMessage = typeof data.error === 'string'
+                ? data.error
+                : data.error && data.error.message;
+            lastError = new Error(errorMessage || data.message || ('Request failed (' + response.status + ')'));
         } catch (error) {
             lastError = error;
         }
@@ -185,8 +188,12 @@ function openFeedback(project) {
                     : 'Error submitting feedback.';
                 if (sent) setTimeout(closeFeedback, 1500);
             } catch (error) {
-                document.getElementById('feedbackStatus').innerText = 'Error submitting feedback: ' + (error.message || 'unknown error');
                 console.error('Feedback submission failed:', error);
+                // Fall back to the user's email app so feedback is never lost
+                const subject = encodeURIComponent('Website feedback: ' + project);
+                const body = encodeURIComponent('Name: ' + (name || 'Anonymous') + '\nEmail: ' + email + '\n\n' + message);
+                document.getElementById('feedbackStatus').innerText = 'Online sending failed. If FormSubmit domain restrictions are enabled, add kenbuilds.vercel.app to the allowed domains. Opening your email app instead...';
+                window.location.href = 'mailto:kenokwun@gmail.com?subject=' + subject + '&body=' + body;
             }
         };
     }
