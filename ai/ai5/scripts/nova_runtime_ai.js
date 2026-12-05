@@ -924,7 +924,8 @@ const _WEB_INTENT_RE = /\b(search(?:\s+(?:for|the\s+web|online))?|look\s*(?:it\s
 const _FACT_LOOKUP_RE = /\b(what\s+is|who\s+is|where\s+is|when\s+is|why\s+is|how\s+to|tell\s+me\s+about|latest|current|news|price|specs?|release\s+date|documentation|docs|official|best|top\s+\d+|compare|comparison|methods?|review|download(?:able|s)?|template|example|guide|tutorial|dataset|statistics?|evidence|research|according\s+to|sources?|citations?|references?|happening|update|recent|today|tonight|this\s+week|this\s+year|trending|breaking|announce[dm]|launch[ed]?|reveal[ed]?|new\s+in|2025|2026)\b/i;
 const _EDUCATIONAL_LOOKUP_RE = /\b(explain|describe|teach\s+me|help\s+me\s+learn|learn\s+about|how\s+(?:does|do|did|can)|why\s+(?:does|do|did)|what\s+(?:are|were|causes?)|who\s+(?:was|were|invented|discovered)|meaning\s+of|definition\s+of|difference\s+between|pros\s+and\s+cons|advantages?\s+and\s+disadvantages?|is\s+.+\s+(?:good|safe|accurate|worth)|understand)\b/i;
 const _LOCAL_TASK_RE = /\b(this\s+(?:chat|conversation|file|project|repo|code|snippet)|from\s+my\s+(?:notes|knowledge\s+base)|summari[sz]e\s+(?:this|above)|rewrite|rephrase|translate|fix\s+my\s+code|debug\s+this|remember\s+that)\b/i;
-const _CASUAL_CHAT_RE = /\b(hi|hello|hey|how are you|thanks|thank you|good morning|good night|tell me a joke|who are you)\b/i;
+// Opinion or small talk aimed at the assistant (e.g. "how do you like it") needs no sources
+const _CONVERSATIONAL_RE = /\b(how\s+do\s+you\s+(?:like|feel\s+about|find)|do\s+you\s+(?:like|love|think|feel)|what\s+do\s+you\s+think|what(?:'?s|\s+is)\s+your\s+(?:opinion|take|favorite)|how\s+are\s+you)\b/i;const _CASUAL_CHAT_RE = /\b(hi|hello|hey|how are you|thanks|thank you|good morning|good night|tell me a joke|who are you)\b/i;
 const _RELATIVE_FUTURE_EVENT_RE = /\b(next|upcoming|coming up|this coming)\b/i;
 const _STOPWORD_SET = new Set([
     'the','and','for','with','that','this','from','have','what','when','where','which','about','your','please','could','would','there','their','they','them','into','just','some','more','than','then','also','does','dont','cant','want','need','help','find','give','show','tell','make'
@@ -1017,6 +1018,7 @@ function _resolveWebIntent(message) {
     if (explicit) return explicit;
 
     if (_LOCAL_TASK_RE.test(request)) return null;
+    if (_CONVERSATIONAL_RE.test(request) && !_FACT_LOOKUP_RE.test(request)) return null;
 
     const factualRequest = _FACT_LOOKUP_RE.test(request) || _EDUCATIONAL_LOOKUP_RE.test(request);
     if (!factualRequest) return null;

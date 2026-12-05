@@ -278,6 +278,60 @@ test('desktop continuous listening joins recognition segments and waits for a pa
     assert.strictEqual(recognition.onend, null);
 });
 
+test('desktop continuous listening recovers when the browser omits speechend', () => {
+    const submissions = [];
+    const timers = [];
+    let now = 0;
+    let nextTimer = 0;
+    const sandbox = load(`
+        let recognition = {}, isListening = false, hotkeyListening = false, hotkeyReleasePendingStart = false;
+        let alwaysListeningHotkeyMode = true, alwaysListeningTurnActive = true, isWakeListening = false;
+        let wakeWordEnabled = false, pttReleaseMode = false, speechInterruptListeningMode = false;
+        let interruptListeningEnabled = false, isWakeWordSession = false, pendingTranscript = '', lastInterimTranscript = '';
+        let hasVoicePermission = true, IS_TOUCH_PHONE = false, IS_IOS_SPEECH = false, isSpeechOutputActive = false;
+        ${slice(voiceSrc, 'function joinTranscriptParts', 'function recreateRecognition')}
+        setupSpeechRecognition();
+        window.testRecognition = recognition;
+    `, {
+        navigator: { language: 'en-US' }, console: { log() {}, warn() {}, error() {} },
+        updateVoiceUI() {}, updateVoiceStatus() {}, showVoiceNotification() {},
+        pickBestTranscript: result => result[0].transcript,
+        handleInterruptCaptureResult: () => false,
+        isMicMutedForSpeech: () => false, isAssistantEchoTranscript: () => false,
+        submitVoiceTranscript: text => submissions.push(text),
+        setTimeout: (fn, delay) => { const timer = { id: ++nextTimer, fn, at: now + delay }; timers.push(timer); return timer.id; },
+        clearTimeout: id => { const timer = timers.find(item => item.id === id); if (timer) timer.cancelled = true; }
+    });
+    const recognition = sandbox.window.testRecognition;
+    recognition.stop = () => sandbox.setTimeout(() => recognition.onend(), 0);
+    const advance = ms => {
+        const target = now + ms;
+        while (true) {
+            const timer = timers.filter(item => !item.cancelled && item.at <= target).sort((a, b) => a.at - b.at)[0];
+            if (!timer) break;
+            timer.cancelled = true;
+            now = timer.at;
+            timer.fn();
+        }
+        now = target;
+    };
+    const say = text => {
+        const result = [{ transcript: text }];
+        result.isFinal = false;
+        recognition.onresult({ resultIndex: 0, results: [result] });
+    };
+    recognition.onstart();
+    recognition.onspeechstart();
+    say('First words');
+    advance(5000);
+    assert.deepStrictEqual(submissions, []);
+    say('First words and more');
+    advance(7999);
+    assert.deepStrictEqual(submissions, []);
+    advance(1);
+    assert.deepStrictEqual(submissions, ['First words and more']);
+});
+
 test('continuous recognition stays enabled on desktop and unchanged on mobile', () => {
     const source = slice(voiceSrc, 'function startAlwaysListeningTurn()', 'function setupPushToTalkHotkey()');
     for (const isPhone of [false, true]) {
@@ -1436,6 +1490,8 @@ test('web research uses fetched pages, not search snippets or unrelated outbound
     assert.strictEqual(sandbox._resolveWebIntent('How do vaccines work?').type, 'auto');
     assert.strictEqual(sandbox._resolveWebIntent('Describe photosynthesis').type, 'auto');
     assert.strictEqual(sandbox._resolveWebIntent('Summarize this file'), null);
+    assert.strictEqual(sandbox._resolveWebIntent('nova how do you like it'), null);
+    assert.strictEqual(sandbox._resolveWebIntent('what do you think of this picture?'), null);
 });
 
 test('ordinary factual search can use fetched encyclopedia pages when search is unavailable', async () => {

@@ -922,6 +922,7 @@ function consumeVoiceTurnTranscript() {
 }
 
 const DESKTOP_TURN_SILENCE_MS = 2800;
+const DESKTOP_SPEECH_STALL_MS = 8000;
 let desktopTurnText = '';
 let desktopTurnTimer = null;
 let desktopTurnStopTimer = null;
@@ -963,11 +964,15 @@ function finishDesktopTurn() {
 function scheduleDesktopTurnSubmission() {
     if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
     desktopTurnTimer = null;
-    if (desktopTurnFinishing || desktopSpeechInProgress ||
+    if (desktopTurnFinishing ||
         !joinTranscriptParts(desktopTurnText, pendingTranscript, lastInterimTranscript)) return;
     desktopTurnTimer = setTimeout(() => {
         desktopTurnTimer = null;
-        if (!alwaysListeningHotkeyMode || desktopSpeechInProgress) return;
+        if (!alwaysListeningHotkeyMode) return;
+        if (desktopSpeechInProgress) {
+            console.warn('🎤 Speech-end event stalled; submitting captured speech after inactivity');
+            desktopSpeechInProgress = false;
+        }
         desktopTurnFinishing = true;
         if (alwaysListeningTurnActive && recognition) {
             try {
@@ -990,7 +995,7 @@ function scheduleDesktopTurnSubmission() {
             }
         }
         finishDesktopTurn();
-    }, DESKTOP_TURN_SILENCE_MS);
+    }, desktopSpeechInProgress ? DESKTOP_SPEECH_STALL_MS : DESKTOP_TURN_SILENCE_MS);
 }
 
 // Mobile browsers sometimes re-send a final result already captured; ignore exact repeats.
@@ -1011,8 +1016,7 @@ function setupSpeechRecognition() {
     recognition.onspeechstart = function() {
         if (IS_TOUCH_PHONE || !alwaysListeningHotkeyMode || !alwaysListeningTurnActive || desktopTurnFinishing) return;
         desktopSpeechInProgress = true;
-        if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
-        desktopTurnTimer = null;
+        scheduleDesktopTurnSubmission();
     };
 
     recognition.onspeechend = function() {
