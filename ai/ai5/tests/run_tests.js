@@ -292,6 +292,7 @@ test('desktop continuous listening recovers when the browser omits speechend', (
         ${slice(voiceSrc, 'function joinTranscriptParts', 'function recreateRecognition')}
         setupSpeechRecognition();
         window.testRecognition = recognition;
+        window.nextTurn = () => { alwaysListeningTurnActive = true; };
     `, {
         navigator: { language: 'en-US' }, console: { log() {}, warn() {}, error() {} },
         updateVoiceUI() {}, updateVoiceStatus() {}, showVoiceNotification() {},
@@ -315,9 +316,9 @@ test('desktop continuous listening recovers when the browser omits speechend', (
         }
         now = target;
     };
-    const say = text => {
+    const say = (text, isFinal = false) => {
         const result = [{ transcript: text }];
-        result.isFinal = false;
+        result.isFinal = isFinal;
         recognition.onresult({ resultIndex: 0, results: [result] });
     };
     recognition.onstart();
@@ -330,6 +331,105 @@ test('desktop continuous listening recovers when the browser omits speechend', (
     assert.deepStrictEqual(submissions, []);
     advance(1);
     assert.deepStrictEqual(submissions, ['First words and more']);
+
+    sandbox.window.nextTurn();
+    recognition.onstart();
+    recognition.onspeechstart();
+    say('Can you hear me?', true);
+    advance(2000);
+    recognition.onspeechstart();
+    advance(3000);
+    assert.strictEqual(submissions.length, 1, 'new speech must postpone the previous final result');
+    say('Can you hear me? Are you able to hear me?', true);
+    advance(2799);
+    assert.strictEqual(submissions.length, 1);
+    advance(1);
+    assert.strictEqual(submissions[1], 'Can you hear me? Are you able to hear me?');
+});
+
+test('R+T ignores late push-to-talk events while starting continuous listening', async () => {
+    const listeners = {};
+    const timers = [];
+    const submissions = [];
+    let now = 0;
+    let nextTimer = 0;
+    class FakeRecognition {
+        start() { this.starts = (this.starts || 0) + 1; if (this.onstart) this.onstart(); }
+        abort() {
+            setTimer(() => { if (this.onerror) this.onerror({ error: 'aborted' }); }, 400);
+            setTimer(() => { if (this.onend) this.onend(); }, 500);
+        }
+        stop() { setTimer(() => { if (this.onend) this.onend(); }, 0); }
+    }
+    const setTimer = (fn, delay) => {
+        const timer = { id: ++nextTimer, fn, at: now + delay };
+        timers.push(timer);
+        return timer.id;
+    };
+    const sandbox = load(`
+        let recognition = new window.SpeechRecognition();
+        let isVoiceSupported = true, isListening = false, hasVoicePermission = true;
+        let alwaysListeningHotkeyMode = false, alwaysListeningTurnActive = false, alwaysListeningTurnStartedAt = 0;
+        let isWakeListening = false, wakeWordEnabled = false, isWakeWordSession = false;
+        let speechInterruptListeningMode = false, interruptListeningEnabled = false;
+        let pendingTranscript = '', lastInterimTranscript = '', isSpeaking = false, isSpeechOutputActive = false;
+        let groqRecordingActive = false, IS_TOUCH_PHONE = false, IS_IOS_SPEECH = false;
+        function startVoiceRecognition() { recognition.start(); }
+        ${slice(voiceSrc, 'function joinTranscriptParts', 'function startWakeListening')}
+        ${slice(voiceSrc, "let hotkeyActive = false;", '// Initialize hotkey on load')}
+        setupSpeechRecognition();
+        setupPushToTalkHotkey();
+        window.currentRecognition = () => recognition;
+        window.turnActive = () => alwaysListeningTurnActive;
+    `, {
+        window: {
+            SpeechRecognition: FakeRecognition,
+            addEventListener: (name, fn) => { listeners[name] = fn; }
+        },
+        document: { getElementById: () => null, querySelector: () => null },
+        navigator: { language: 'en-US' }, console: { log() {}, warn() {}, error() {} },
+        updateVoiceUI() {}, updateVoiceStatus() {}, showVoiceNotification() {},
+        isWithinEchoTail: () => false, isMicMutedForSpeech: () => false,
+        isAssistantEchoTranscript: () => false, handleInterruptCaptureResult: () => false,
+        pickBestTranscript: result => result[0].transcript,
+        submitVoiceTranscript: text => submissions.push(text),
+        processVoiceCommand: text => submissions.push(text),
+        setTimeout: setTimer,
+        clearTimeout: id => { const timer = timers.find(item => item.id === id); if (timer) timer.cancelled = true; },
+        setInterval: () => 1, clearInterval() {}
+    });
+    const advance = ms => {
+        const target = now + ms;
+        while (true) {
+            const timer = timers.filter(item => !item.cancelled && item.at <= target).sort((a, b) => a.at - b.at)[0];
+            if (!timer) break;
+            timer.cancelled = true;
+            now = timer.at;
+            timer.fn();
+        }
+        now = target;
+    };
+    const key = value => ({ key: value, target: { tagName: 'BODY' }, preventDefault() {} });
+    await listeners.keydown(key('r'));
+    const heldResult = [{ transcript: 'Hold R works' }];
+    heldResult.isFinal = true;
+    sandbox.window.currentRecognition().onresult({ resultIndex: 0, results: [heldResult] });
+    listeners.keyup(key('r'));
+    advance(0);
+    assert.deepStrictEqual(submissions, ['Hold R works']);
+    await listeners.keydown(key('r'));
+    await listeners.keydown(key('t'));
+    advance(250);
+    const continuousRecognition = sandbox.window.currentRecognition();
+    const result = [{ transcript: 'Please help me' }];
+    result.isFinal = true;
+    continuousRecognition.onresult({ resultIndex: 0, results: [result] });
+    continuousRecognition.onspeechend();
+    advance(500);
+    assert.strictEqual(sandbox.window.turnActive(), true, 'late PTT events must not stop the continuous turn');
+    assert.strictEqual(continuousRecognition.starts, 1, 'late PTT events must not restart the continuous recognizer');
+    advance(2300);
+    assert.deepStrictEqual(submissions, ['Hold R works', 'Please help me']);
 });
 
 test('continuous recognition stays enabled on desktop and unchanged on mobile', () => {

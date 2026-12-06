@@ -961,7 +961,7 @@ function finishDesktopTurn() {
     submitVoiceTranscript(transcript);
 }
 
-function scheduleDesktopTurnSubmission() {
+function scheduleDesktopTurnSubmission(waitForSpeechEnd = false) {
     if (desktopTurnTimer) clearTimeout(desktopTurnTimer);
     desktopTurnTimer = null;
     if (desktopTurnFinishing ||
@@ -995,7 +995,9 @@ function scheduleDesktopTurnSubmission() {
             }
         }
         finishDesktopTurn();
-    }, desktopSpeechInProgress ? DESKTOP_SPEECH_STALL_MS : DESKTOP_TURN_SILENCE_MS);
+    }, desktopSpeechInProgress && (waitForSpeechEnd || !pendingTranscript || lastInterimTranscript)
+        ? DESKTOP_SPEECH_STALL_MS
+        : DESKTOP_TURN_SILENCE_MS);
 }
 
 // Mobile browsers sometimes re-send a final result already captured; ignore exact repeats.
@@ -1016,7 +1018,7 @@ function setupSpeechRecognition() {
     recognition.onspeechstart = function() {
         if (IS_TOUCH_PHONE || !alwaysListeningHotkeyMode || !alwaysListeningTurnActive || desktopTurnFinishing) return;
         desktopSpeechInProgress = true;
-        scheduleDesktopTurnSubmission();
+        scheduleDesktopTurnSubmission(true);
     };
 
     recognition.onspeechend = function() {
@@ -3755,9 +3757,16 @@ function cancelPushToTalkForHotkeyCombo() {
     if (recognition) {
         isListening = false;
         window.isListening = false;
+        recognition.onstart = null;
+        recognition.onend = null;
+        recognition.onerror = null;
+        recognition.onresult = null;
+        recognition.onspeechstart = null;
+        recognition.onspeechend = null;
         try { recognition.abort(); } catch (error) {
             console.warn('Could not cancel push-to-talk before R+T toggle:', error);
         }
+        recreateRecognition(true);
     }
 }
 
