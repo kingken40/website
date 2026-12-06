@@ -236,7 +236,7 @@ test('desktop continuous listening joins recognition segments and waits for a pa
     assert.deepStrictEqual(submissions, [], 'speech in progress must not be sent');
     say('very very clearly please', true);
     recognition.onspeechend();
-    advance(2799);
+    advance(2199);
     assert.strictEqual(stops, 0);
     advance(1);
     assert.strictEqual(stops, 1);
@@ -251,7 +251,7 @@ test('desktop continuous listening joins recognition segments and waits for a pa
     say('Keep the earlier words', false);
     recognition.onerror({ error: 'no-speech' });
     recognition.onend();
-    advance(2800);
+    advance(2200);
     recognition.onend();
     assert.strictEqual(submissions[1], 'Keep the earlier words');
 
@@ -272,7 +272,7 @@ test('desktop continuous listening joins recognition segments and waits for a pa
     recognition.onstart();
     say('finish even if the browser stalls', true);
     recognition.onerror({ error: 'no-speech' });
-    advance(4300);
+    advance(3700);
     assert.strictEqual(submissions[3], 'finish even if the browser stalls');
     assert.strictEqual(recreations, 1);
     assert.strictEqual(recognition.onend, null);
@@ -341,7 +341,7 @@ test('desktop continuous listening recovers when the browser omits speechend', (
     advance(3000);
     assert.strictEqual(submissions.length, 1, 'new speech must postpone the previous final result');
     say('Can you hear me? Are you able to hear me?', true);
-    advance(2799);
+    advance(2199);
     assert.strictEqual(submissions.length, 1);
     advance(1);
     assert.strictEqual(submissions[1], 'Can you hear me? Are you able to hear me?');
@@ -428,7 +428,7 @@ test('R+T ignores late push-to-talk events while starting continuous listening',
     advance(500);
     assert.strictEqual(sandbox.window.turnActive(), true, 'late PTT events must not stop the continuous turn');
     assert.strictEqual(continuousRecognition.starts, 1, 'late PTT events must not restart the continuous recognizer');
-    advance(2300);
+    advance(1700);
     assert.deepStrictEqual(submissions, ['Hold R works', 'Please help me']);
 });
 

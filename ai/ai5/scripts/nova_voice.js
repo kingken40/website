@@ -921,7 +921,7 @@ function consumeVoiceTurnTranscript() {
     return transcript;
 }
 
-const DESKTOP_TURN_SILENCE_MS = 2800;
+const DESKTOP_TURN_SILENCE_MS = 2200;
 const DESKTOP_SPEECH_STALL_MS = 8000;
 let desktopTurnText = '';
 let desktopTurnTimer = null;
