@@ -506,6 +506,23 @@ function processUserMessage(userMessage, displayMessage = null) {
             updateContinuationButtonState();
             return;
         }
+        const folderName = requestedFolderName(userMessage);
+        if (folderName && displayMessage === null) {
+            addMessage(userMessage, 'user');
+            const sender = groupChatEnabled && getExplicitGroupMessageTarget(userMessage) === 'other' ? 'Avon' : 'Nova';
+            const message = typeof window.showDirectoryPicker === 'function'
+                ? 'I can create that folder after you choose its parent location below.'
+                : 'This browser cannot create a folder for you. See below for the next step.';
+            addMessage(message, sender);
+            conversationHistory.push({ role: 'user', content: userMessage, timestamp: new Date().toISOString() });
+            conversationHistory.push({ role: 'assistant', speaker: sender, content: message, timestamp: new Date().toISOString() });
+            const input = document.getElementById('messageInput');
+            if (input) { input.value = ''; input.style.height = 'auto'; }
+            offerFolderCreation(folderName);
+            isResponseInFlight = false;
+            updateContinuationButtonState();
+            return;
+        }
         // Detect and save any personalization info from the message
         detectAndSavePersonalization(userMessage);
         

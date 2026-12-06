@@ -2322,6 +2322,8 @@ body.no-animations * {
     color: #a4eaff;
     text-decoration: none;
     font-weight: 650;
+    background: transparent;
+    cursor: pointer;
 }
 
 .artifact-download-link:hover,

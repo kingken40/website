@@ -957,6 +957,131 @@ const artifactsSrc = read('nova_runtime_artifacts.js');
 const artifacts = load(slice(artifactsSrc, 'const startedArtifactRequests', 'const IMAGE_MODELS'));
 const videoGeneratorSrc = slice(artifactsSrc, 'function videoDurationRequest', 'function resolveVideoArtifactRequest') + slice(artifactsSrc, 'async function generateVideo', 'function showArtifactError');
 
+test('folder requests require an unambiguous safe single name', () => {
+    const folders = load(slice(artifactsSrc, 'function validFolderName', 'function addArtifactDownload'));
+    assert.strictEqual(folders.requestedFolderName('Nova, create a folder named Projects'), 'Projects');
+    assert.strictEqual(folders.requestedFolderName('make a new folder called "My Work"'), 'My Work');
+    for (const request of ['create a folder named ../secrets', 'create a folder named CON',
+        'create a folder named Projects in Downloads', 'how do I create a folder named Test?']) {
+        assert.strictEqual(folders.requestedFolderName(request), null, request);
+    }
+});
+
+test('folder action requests permission, avoids existing folders, and reports cancellation', async () => {
+    const elements = [];
+    const chat = { appendChild: element => elements.push(element), scrollHeight: 1 };
+    const createElement = () => ({
+        children: [], isConnected: true, dataset: {},
+        appendChild(child) { this.children.push(child); },
+        querySelector() { return this.status || (this.status = {}); },
+        addEventListener(type, fn) { this[type] = fn; }
+    });
+    const calls = [];
+    let mode = 'new';
+    const parent = {
+        name: 'Documents',
+        async getDirectoryHandle(name, options) {
+            calls.push([name, options && options.create]);
+            if (!options && mode === 'new') throw Object.assign(new Error('missing'), { name: 'NotFoundError' });
+            return {};
+        }
+    };
+    const sandbox = load(slice(artifactsSrc, 'function validFolderName', 'function addArtifactDownload'), {
+        document: { getElementById: () => chat, createElement },
+        window: { showDirectoryPicker: async options => {
+            assert.strictEqual(options.mode, 'readwrite');
+            if (mode === 'cancel') throw Object.assign(new Error('cancelled'), { name: 'AbortError' });
+            return parent;
+        } },
+        xmlEscape: value => value, conversationHistory: [], nextFileActionId: 0
+    });
+    sandbox.offerFolderCreation('Projects');
+    const card = elements[0], button = card.children[0];
+    assert.strictEqual(calls.length, 0, 'no permission or filesystem access before click');
+    await button.click();
+    assert.deepStrictEqual(calls, [['Projects', undefined], ['Projects', true]]);
+    assert.ok(card.status.textContent.includes('ready in "Documents"'));
+    assert.ok(sandbox.conversationHistory[0].content.includes('ready'));
+    mode = 'existing';
+    await button.click();
+    assert.strictEqual(calls.length, 3);
+    assert.ok(card.status.textContent.includes('already exists'));
+    mode = 'cancel';
+    await button.click();
+    assert.ok(card.status.textContent.includes('cancelled'));
+    assert.strictEqual(button.disabled, false);
+});
+
+test('generated file saving waits for permission and reports write success or failure', async () => {
+    const item = { children: [], isConnected: true, appendChild(child) { this.children.push(child); } };
+    const calls = [];
+    let fail = false;
+    const sandbox = load(slice(artifactsSrc, 'function validFolderName', 'function addArtifactDownload'), {
+        document: { createElement: () => ({
+            dataset: {}, setAttribute() {}, addEventListener(type, fn) { this[type] = fn; }
+        }) },
+        window: { showSaveFilePicker: async () => ({
+            name: 'result.txt', createWritable: async () => ({
+                write: async blob => { calls.push(blob); if (fail) throw new Error('disk full'); },
+                close: async () => calls.push('closed'),
+                abort: async () => calls.push('aborted')
+            })
+        }) },
+        conversationHistory: [], nextFileActionId: 0, console: { error() {} }
+    });
+    const blob = { content: 'hello' };
+    sandbox.addArtifactSaveButton(item, { blob }, 'result.txt');
+    assert.deepStrictEqual(calls, []);
+    await item.children[0].click();
+    assert.deepStrictEqual(calls, [blob, 'closed']);
+    assert.ok(item.children[1].textContent.includes('Saved'));
+    fail = true;
+    await item.children[0].click();
+    assert.strictEqual(calls[calls.length - 1], 'aborted');
+    assert.ok(item.children[1].textContent.includes('disk full'));
+    assert.strictEqual(item.children[0].disabled, false);
+});
+
+test('mobile file action buttons forward to the matching original action', () => {
+    const mobileSource = read('nova_page_mobile_call.js');
+    let handler;
+    let clicks = 0;
+    load(slice(mobileSource, '        if (transcriptMsgs && srcMsgs) {', '        if (mobileMessageInput && mobileSendBtn) {'), {
+        transcriptMsgs: { addEventListener: (_event, fn) => { handler = fn; } },
+        srcMsgs: { querySelector: selector => selector === '[data-file-action-id="5"]' ? { click: () => clicks++ } : null }
+    });
+    const click = id => handler({ target: { closest: () => ({ getAttribute: () => id }) } });
+    click('5');
+    click('6');
+    click('5"]');
+    assert.strictEqual(clicks, 1);
+});
+
+test('named folder chat request opens the action instead of only asking the model', () => {
+    const flow = read('nova_conversation_flow.js');
+    const messages = [], history = [], offered = [];
+    const input = { value: 'create a folder named Projects', style: {} };
+    const sandbox = load(slice(flow, 'function processUserMessage(', 'const SUGGESTION_STOP_WORDS'), {
+        window: { showDirectoryPicker() {} },
+        document: { getElementById: () => input },
+        console: { log() {}, warn() {}, error() {} },
+        currentPersonality: 'Nova', isResponseInFlight: false, activeResponseRunId: 0,
+        groupChatEnabled: false, conversationHistory: history,
+        isModeQuestion: () => false, updateContinuationButtonState() {},
+        getExplicitGroupMessageTarget: () => null, getModeChangeAssistant: () => 'nova',
+        handleReminderRequest: () => false, requestedFolderName: () => 'Projects',
+        addMessage: (text, sender) => messages.push({ text, sender }),
+        offerFolderCreation: name => offered.push(name)
+    });
+    sandbox.processUserMessage(input.value);
+    assert.deepStrictEqual(offered, ['Projects']);
+    assert.strictEqual(messages[0].sender, 'user');
+    assert.ok(messages[1].text.includes('choose its parent'));
+    assert.strictEqual(history.length, 2);
+    assert.strictEqual(input.value, '');
+    assert.strictEqual(sandbox.isResponseInFlight, false);
+});
+
 test('detectRequestedArtifactFormats recognizes image requests', () => {
     ['Nova, generate an image', 'one of the sun', 'draw a bumblebee picture', 'show me a picture of the moon']
         .forEach(text => assert.ok(artifacts.detectRequestedArtifactFormats(text).includes('png'), text));
@@ -1085,7 +1210,7 @@ test('download reports measured duration and warns when provider returns a short
     const list = { appendChild() {} };
     const card = { querySelector: () => list, setAttribute: (name, value) => { card[name] = value; } };
     const sandbox = load(slice(artifactsSrc, 'function addArtifactDownload', 'async function generateVideo'), {
-        document: { createElement: () => item }, xmlEscape: value => value
+        document: { createElement: () => item }, xmlEscape: value => value, addArtifactSaveButton() {}
     });
     sandbox.addArtifactDownload(card, { url: 'https://storage.example/v.mp4', extension: 'mp4', duration: 20 }, 'earth.mp4');
     listeners.loadedmetadata();
@@ -1446,7 +1571,7 @@ test('isAreYouUpCheck matches the greeting forms only', () => {
 
 test('prompt carries task-offer and you-up guidance and the reply is not hardcoded', () => {
     assert.ok(aiSrc.includes('const solutionOfferNote'));
-    assert.ok(aiSrc.includes('Never claim something was stored or sent unless it actually was'));
+    assert.ok(aiSrc.includes('Never claim an action succeeded without app confirmation'));
     assert.ok(aiSrc.includes('options.youUpCheck'));
     assert.ok(!aiSrc.includes("'For you sir, always.'"), 'reply must come from the model, not a fixed string');
 });

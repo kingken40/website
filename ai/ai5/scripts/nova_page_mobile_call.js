@@ -100,6 +100,16 @@
             syncMessages();
         }
 
+        if (transcriptMsgs && srcMsgs) {
+            transcriptMsgs.addEventListener('click', function(event) {
+                var button = event.target.closest('[data-file-action-id]');
+                var id = button && button.getAttribute('data-file-action-id');
+                if (!id || !/^\d+$/.test(id)) return;
+                var original = srcMsgs.querySelector('[data-file-action-id="' + id + '"]');
+                if (original) original.click();
+            });
+        }
+
         if (mobileMessageInput && mobileSendBtn) {
             mobileMessageInput.addEventListener('keydown', function(e) {
                 if (e.key === 'Enter') {

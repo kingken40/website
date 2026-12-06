@@ -2,6 +2,7 @@
 
 const startedArtifactRequests = new Set();
 const startedArtifactTurns = new WeakSet();
+let nextFileActionId = 0;
 
 function detectRequestedArtifactFormats(userMessage) {
     let request = String(userMessage || '').trim();
@@ -479,6 +480,120 @@ function addArtifactStatusCard(title, formats) {
     return card;
 }
 
+function validFolderName(name) {
+    return !!name && name.length <= 255 && name !== '.' && name !== '..' &&
+        !/[\\/:*?"<>|\x00-\x1f]/.test(name) && !/[. ]$/.test(name) &&
+        !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name);
+}
+
+function requestedFolderName(message) {
+    const match = String(message || '').trim().match(
+        /^(?:(?:hey|please|nova|avon|can you|could you)\s*[, ]+)*(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?folder\s+(?:named|called)\s+["']?([^"']+?)["']?[.!?]*$/i
+    );
+    if (!match) return null;
+    const name = match[1].trim();
+    if (/\s(?:in|inside|under|at|and|then)\s/i.test(name)) return null;
+    return validFolderName(name) ? name : null;
+}
+
+function recordFileActionOutcome(element, message) {
+    if (element.isConnected && typeof conversationHistory !== 'undefined' && Array.isArray(conversationHistory)) {
+        conversationHistory.push({ role: 'assistant', speaker: 'Nova', content: message, timestamp: new Date().toISOString() });
+    }
+}
+
+function offerFolderCreation(name) {
+    const chatMessages = document.getElementById('chatMessages');
+    if (!chatMessages) throw new Error('The conversation view is unavailable.');
+    const card = document.createElement('div');
+    card.className = 'message nova-message artifact-message';
+    card.innerHTML = `<div class="artifact-heading"><strong>Folder: ${xmlEscape(name)}</strong></div><div class="artifact-status" role="status" aria-live="polite"></div>`;
+    const status = card.querySelector('.artifact-status');
+    if (typeof window.showDirectoryPicker !== 'function') {
+        status.textContent = 'This browser cannot choose a folder for AI5. Create it using your file manager, or use a supported desktop browser.';
+    } else {
+        status.textContent = 'Choose a parent folder. AI5 will create the named folder there after you grant access.';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'artifact-download-link';
+        button.dataset.fileActionId = String(++nextFileActionId);
+        button.textContent = 'Choose location and create folder';
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const parent = await window.showDirectoryPicker({ mode: 'readwrite' });
+                status.textContent = `Checking for "${name}" in "${parent.name}"...`;
+                try {
+                    await parent.getDirectoryHandle(name);
+                    status.textContent = `The folder "${name}" already exists in "${parent.name}"; nothing was changed.`;
+                } catch (error) {
+                    if (error.name !== 'NotFoundError') throw error;
+                    await parent.getDirectoryHandle(name, { create: true });
+                    status.textContent = `Folder "${name}" is ready in "${parent.name}".`;
+                }
+                recordFileActionOutcome(card, status.textContent);
+                button.textContent = 'Choose another location';
+            } catch (error) {
+                if (error.name === 'AbortError') {
+                    status.textContent = 'Folder selection cancelled; no folder was created.';
+                } else {
+                    console.error('Folder creation failed:', error);
+                    status.textContent = `Could not create the folder: ${error.message || error.name}. Check folder access and try again.`;
+                }
+                recordFileActionOutcome(card, status.textContent);
+            } finally {
+                button.disabled = false;
+            }
+        });
+        card.appendChild(button);
+    }
+    chatMessages.appendChild(card);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function addArtifactSaveButton(item, artifact, filename) {
+    if (!artifact.blob || typeof window.showSaveFilePicker !== 'function') return;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'artifact-download-link';
+    button.dataset.fileActionId = String(++nextFileActionId);
+    button.textContent = 'Save to chosen location';
+    const status = document.createElement('div');
+    status.className = 'artifact-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    button.addEventListener('click', async () => {
+        button.disabled = true;
+        let writable;
+        try {
+            const handle = await window.showSaveFilePicker({ suggestedName: filename });
+            status.textContent = `Saving "${handle.name}"...`;
+            writable = await handle.createWritable();
+            await writable.write(artifact.blob);
+            await writable.close();
+            status.textContent = `Saved "${handle.name}" to the location you chose.`;
+            recordFileActionOutcome(item, status.textContent);
+        } catch (error) {
+            if (writable) {
+                try { await writable.abort(); } catch (abortError) {
+                    console.error('Could not abort the incomplete save:', abortError);
+                }
+            }
+            if (error.name === 'AbortError') {
+                status.textContent = 'Save cancelled.';
+            } else {
+                console.error('Artifact save failed:', error);
+                status.textContent = `Could not save the file: ${error.message || error.name}. You can still use the download link.`;
+            }
+            recordFileActionOutcome(item, status.textContent);
+        } finally {
+            button.disabled = false;
+        }
+    });
+    item.appendChild(button);
+    item.appendChild(status);
+}
+
 function addArtifactDownload(card, artifact, filename) {
     const url = artifact.url || URL.createObjectURL(artifact.blob);
     if (!card.querySelector('.artifact-download-list')) {
@@ -487,6 +602,7 @@ function addArtifactDownload(card, artifact, filename) {
     const item = document.createElement('div');
     item.className = 'artifact-download-item';
     item.innerHTML = `${['png', 'jpg', 'svg'].includes(artifact.extension) ? `<img class="artifact-image-preview" src="${url}" alt="${xmlEscape(filename)}">` : artifact.extension === 'mp4' ? `<video class="artifact-image-preview" controls playsinline src="${xmlEscape(url)}"></video>` : ''}<div class="artifact-status">${xmlEscape(filename)}</div><a class="artifact-download-link" href="${xmlEscape(url)}" ${artifact.url ? 'target="_blank" rel="noopener noreferrer"' : `download="${xmlEscape(filename)}"`}><i class="fas fa-download" aria-hidden="true"></i> ${artifact.url ? 'Open' : 'Download'} ${artifact.extension.toUpperCase()}</a>`;
+    addArtifactSaveButton(item, artifact, filename);
     card.querySelector('.artifact-download-list').appendChild(item);
     card.setAttribute('role', 'group');
     if (artifact.extension === 'mp4' && artifact.duration) {
