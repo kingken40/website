@@ -10,6 +10,8 @@
     const UNLOCK_PASSWORD = 'earn';
     const SYNC_URL = '/api/passive-income/sync';
     const SYNC_INTERVAL_MS = 15 * 60 * 1000;
+    const GROWTH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+    const GROWTH_MAX_ASSETS = 30;
     const SOURCE_TYPES = ['Affiliate content', 'Digital products', 'Print-on-demand', 'Ad revenue', 'Freelance / services', 'Other'];
 
     /* ---------- pure logic ---------- */
@@ -59,6 +61,7 @@
             ledger: [],
             activity: [],
             approvals: [],
+            growth: { enabled: false, focus: '', lastAttempt: 0, error: '', runId: '', completed: 0, assets: [] },
             productDraft: null,
             settings: { paused: false, setupDone: false, payout: { method: '', note: '' } }
         };
@@ -242,9 +245,25 @@
         return '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     }
 
+    function parseGrowthDraft(reply) {
+        const cleaned = String(reply || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+        let draft;
+        try { draft = JSON.parse(cleaned); } catch (error) {
+            throw new Error('The model did not return valid draft data.');
+        }
+        if (!draft || typeof draft.title !== 'string' || typeof draft.opportunity !== 'string' ||
+            typeof draft.content !== 'string' || draft.title.trim().length < 3 ||
+            draft.opportunity.trim().length < 20 || draft.content.trim().length < 400 ||
+            draft.title.length > 120 || draft.opportunity.length > 1000 || draft.content.length > 20000) {
+            throw new Error('The model returned an incomplete draft. No asset was saved.');
+        }
+        return { title: draft.title.trim(), opportunity: draft.opportunity.trim(), content: draft.content.trim() };
+    }
+
     const api = {
         parseMoney, computeStats, sourceSummaries, mergeSync, defaultState, startOfWeek, formatMoney, pushActivity,
-        validateProductDraft, updateProductDraft, setDemoProductDecision, isDemoProductApprovalCurrent, demoProductTemplate
+        validateProductDraft, updateProductDraft, setDemoProductDecision, isDemoProductApprovalCurrent, demoProductTemplate,
+        parseGrowthDraft
     };
     root.NovaPassiveIncome = api;
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -256,6 +275,8 @@
     const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     let modal = null;
     let timer = null;
+    let growthTimer = null;
+    let growthRunning = false;
     let view = 'dashboard';
     let notice = '';
     let returnFocus = null;
@@ -274,6 +295,12 @@
                     ledger: Array.isArray(raw.ledger) ? raw.ledger : d.ledger,
                     activity: Array.isArray(raw.activity) ? raw.activity : d.activity,
                     approvals: Array.isArray(raw.approvals) ? raw.approvals : d.approvals,
+                    growth: Object.assign(d.growth, raw.growth && typeof raw.growth === 'object' ? raw.growth : {}, {
+                        completed: Math.max(0, Number(raw.growth && raw.growth.completed) || 0),
+                        assets: Array.isArray(raw.growth && raw.growth.assets) ? raw.growth.assets.filter(item =>
+                            item && typeof item.id === 'string' && typeof item.title === 'string' &&
+                            typeof item.opportunity === 'string' && typeof item.content === 'string') : []
+                    }),
                     productDraft: normalizeProductDraft(raw.productDraft),
                     settings: Object.assign(d.settings, raw.settings || {}, { payout: Object.assign({ method: '', note: '' }, (raw.settings || {}).payout) })
                 };
@@ -384,6 +411,37 @@
         </div>`;
     }
 
+    function renderGrowth(state) {
+        const growth = state.growth;
+        const assets = growth.assets;
+        const words = assets.reduce((sum, item) => sum + String(item.content || '').trim().split(/\s+/).filter(Boolean).length, 0);
+        const rows = assets.slice().reverse().map(item => `
+            <div class="pi-src"><div><strong>${esc(item.title)}</strong>
+                <div class="pi-note">Unverified opportunity: ${esc(item.opportunity)}</div>
+                <details><summary>Read draft</summary><pre class="pi-shop-file">${esc(item.content)}</pre></details>
+            </div><div><button class="pi-btn sm" type="button" data-act="download-growth" data-id="${esc(item.id)}">Download</button>
+                <button class="pi-btn sm danger" type="button" data-act="delete-growth" data-id="${esc(item.id)}">Delete</button></div></div>`).join('');
+        const status = state.settings.paused && growth.enabled ? 'Paused with Income Mode.' : growthRunning ? 'Creating a draft...' : growth.enabled
+            ? 'Enabled while this AI5 tab is open; at most one model request per 24 hours.'
+            : 'Stopped.';
+        return `<section aria-label="Growth work">
+            <h4 class="pi-h">Growth work</h4>
+            <div class="pi-stats">${stat('Revenue earned', formatMoney(computeStats(state.ledger).total))}
+                ${stat('Opportunities', String(assets.length))}
+                ${stat('Asset value created', `${assets.length} drafts · ${words} words`)}
+                ${stat('AI5 actions completed', String(growth.completed))}</div>
+            <p class="pi-note">Drafts and opportunities are unverified, not monetary valuations or earned revenue. Nothing is published or sold.</p>
+            <p class="pi-note" role="status">${esc(status)} ${growth.error ? esc(growth.error) : ''}</p>
+            <form id="piGrowthForm" class="pi-inline">
+                <input name="focus" aria-label="Growth project focus" placeholder="Describe a public project or audience" maxlength="160" required value="${esc(growth.focus)}">
+                <button class="pi-btn primary" type="submit">${growth.enabled ? 'Update focus' : 'Start growth work'}</button>
+                ${growth.enabled ? '<button class="pi-btn danger" type="button" data-act="stop-growth">Stop growth work</button>' : ''}
+            </form>
+            <p class="pi-note">Your focus and previous draft titles are sent to your configured AI provider. Requests may incur charges. Do not enter secrets. Work stops when the tab closes; no server worker or store connector is configured. Up to 30 drafts are stored; delete drafts and restart to make room.</p>
+            ${rows || '<div class="pi-empty">No growth drafts yet.</div>'}
+        </section>`;
+    }
+
     function renderDashboard(state) {
         const st = computeStats(state.ledger);
         const sums = sourceSummaries(state);
@@ -401,6 +459,7 @@
         if (!state.sources.length && !state.settings.setupDone) {
             return `
                 <div class="pi-shop-banner" role="status">No income connector is built in. Enabling this button does not create income or run a business automatically.</div>
+                ${renderGrowth(state)}
                 ${renderShopEntry()}
                 <div class="pi-start">
                     <div class="pi-start-title">Let's get started</div>
@@ -427,6 +486,7 @@
 
         return `
             <div class="pi-shop-banner" role="status">No income connector is built in. This dashboard does not generate income automatically.</div>
+            ${renderGrowth(state)}
             ${renderShopEntry()}
             <div class="pi-total"><div class="pi-total-label">Total Revenue</div><div class="pi-total-value">${formatMoney(st.total)}</div></div>
             <div class="pi-periods">${stat('Today', formatMoney(st.today))}${stat('This Week', formatMoney(st.week))}${stat('This Month', formatMoney(st.month))}</div>
@@ -584,28 +644,32 @@
         if (!modal) return;
         const state = loadState();
         const body = modal.querySelector('#piBody');
-        const form = preserveInput && body.querySelector('#piEntryForm, #piSourceForm, #piShopForm');
-        const values = form ? Array.from(form.elements).filter(el => el.name && el.type !== 'submit').map(el => [el.name, el.value]) : [];
-        const focused = form && form.contains(doc.activeElement) ? doc.activeElement.name : null;
-        const selectionStart = focused && doc.activeElement.selectionStart;
-        const selectionEnd = focused && doc.activeElement.selectionEnd;
+        const forms = preserveInput ? Array.from(body.querySelectorAll('#piGrowthForm, #piEntryForm, #piSourceForm, #piShopForm')) : [];
+        const values = forms.map(form => ({
+            id: form.id,
+            fields: Array.from(form.elements).filter(el => el.name && el.type !== 'submit').map(el => [el.name, el.value])
+        }));
+        const focusedForm = forms.find(form => form.contains(doc.activeElement));
+        const focused = focusedForm && doc.activeElement.name;
+        const selectionStart = focused ? doc.activeElement.selectionStart : null;
+        const selectionEnd = focused ? doc.activeElement.selectionEnd : null;
         const historyOpen = preserveInput && body.querySelector('.pi-details') && body.querySelector('.pi-details').open;
         const content = modal.querySelector('.modal-content');
         const scrollTop = content.scrollTop;
         const html = view === 'help' ? renderHelp() : view === 'settings' ? renderSettings(state) : view === 'payout' ? renderPayout(state) :
             view === 'shop' || view === 'shop-edit' ? renderShop(state) : renderDashboard(state);
         body.innerHTML = (notice ? `<div class="pi-msg" role="status">${esc(notice)}</div>` : '') + html;
-        if (form) {
-            const replacement = body.querySelector('#' + form.id);
+        values.forEach(saved => {
+            const replacement = body.querySelector('#' + saved.id);
             if (replacement) {
-                values.forEach(([name, value]) => { if (replacement.elements[name]) replacement.elements[name].value = value; });
-                if (focused && replacement.elements[focused]) {
+                saved.fields.forEach(([name, value]) => { if (replacement.elements[name]) replacement.elements[name].value = value; });
+                if (focused && focusedForm.id === saved.id && replacement.elements[focused]) {
                     const input = replacement.elements[focused];
                     input.focus({ preventScroll: true });
                     if (selectionStart !== null && input.setSelectionRange) input.setSelectionRange(selectionStart, selectionEnd);
                 }
             }
-        }
+        });
         if (historyOpen && body.querySelector('.pi-details')) body.querySelector('.pi-details').open = true;
         if (preserveInput) content.scrollTop = scrollTop;
         if (modal.classList.contains('active')) {
@@ -674,6 +738,31 @@
         if (!el) return;
         const act = el.dataset.act;
         if (act === 'view') { view = el.dataset.view; }
+        else if (act === 'stop-growth') {
+            if (!mutate(s => { s.growth.enabled = false; s.growth.runId = uid(); })) { render(); return; }
+            applyGrowthSchedule();
+        } else if (act === 'delete-growth') {
+            if (!mutate(s => { s.growth.assets = s.growth.assets.filter(item => item.id !== el.dataset.id); })) { render(); return; }
+        } else if (act === 'download-growth') {
+            const asset = loadState().growth.assets.find(item => item.id === el.dataset.id);
+            if (!asset) { notice = 'Draft not found.'; render(); return; }
+            try {
+                const url = root.URL.createObjectURL(new root.Blob([asset.content], { type: 'text/plain;charset=utf-8' }));
+                const link = doc.createElement('a');
+                link.href = url;
+                link.download = (asset.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'growth-draft') + '.txt';
+                link.hidden = true;
+                doc.body.appendChild(link);
+                link.click();
+                link.remove();
+                root.setTimeout(() => root.URL.revokeObjectURL(url), 1000);
+            } catch (error) {
+                console.error('Could not download growth draft:', error);
+                notice = 'Could not download the draft.';
+                render();
+            }
+            return;
+        }
         else if (act === 'create-shop') {
             if (!mutate(s => { s.productDraft = { title: '', description: '', content: '', price: null, fileName: 'digital-product.txt', version: 0, approval: null }; })) { render(); return; }
             view = 'shop-edit';
@@ -719,9 +808,11 @@
         else if (act === 'toggle-pause') {
             if (!mutate(s => {
                 s.settings.paused = !s.settings.paused;
+                if (s.settings.paused) s.growth.runId = uid();
                 pushActivity(s, s.settings.paused ? 'Income mode paused by you.' : 'Income mode resumed by you.');
             })) { render(); return; }
             applySchedule();
+            applyGrowthSchedule();
         } else if (act === 'remove-source') {
             if (!mutate(s => {
                 const src = s.sources.find(x => x.id === el.dataset.id);
@@ -749,7 +840,12 @@
         const form = e.target;
         const data = Object.fromEntries(new FormData(form).entries());
         if (e.submitter && e.submitter.name === 'type') data.type = e.submitter.value;
-        if (form.id === 'piSourceForm') {
+        if (form.id === 'piGrowthForm') {
+            const focus = String(data.focus || '').trim();
+            if (!focus || focus.length > 160) { notice = 'Enter a project or audience to focus on.'; render(true); return; }
+            if (!mutate(s => { s.growth.focus = focus; s.growth.enabled = true; s.growth.error = ''; s.growth.runId = uid(); })) { render(true); return; }
+            applyGrowthSchedule();
+        } else if (form.id === 'piSourceForm') {
             const name = String(data.name || '').trim();
             if (!name) return;
             if (!mutate(s => {
@@ -817,6 +913,109 @@
             if (e.key === 'Escape') closeModal();
             else trapDialogFocus(e);
         });
+    }
+
+    async function requestGrowthDraft(growth) {
+        const previous = growth.assets.map(item => item.title).slice(-30);
+        // Keep quoted user data from triggering the proxy's web-search marker.
+        const promptData = value => JSON.stringify(value).replace(/WEB SEARCH TASK:/g, 'WEB SEARCH TAS\\u004b:');
+        const prompt = `Create one original, practical text-based asset for the following project or audience: ${promptData(growth.focus)}.
+Prior draft titles to avoid repeating: ${promptData(previous)}.
+Return only JSON with keys "title", "opportunity", and "content". The opportunity is an unverified hypothesis, not a claim about demand or revenue. The content must be a complete, useful, original asset of at least 400 characters, ready for a human to review and edit. Do not claim to have published, researched, sold, or earned anything.`;
+        const provider = typeof providerConfig !== 'undefined' && typeof currentProvider !== 'undefined'
+            ? providerConfig[currentProvider] : null;
+        const hasKey = provider && provider.apiKey && provider.apiKey.trim();
+        const payload = {
+            model: hasKey ? provider.model : (typeof currentModel !== 'undefined' ? currentModel : 'openai/gpt-4o-mini'),
+            messages: [{ role: 'user', content: prompt }],
+            max_tokens: 1200, temperature: 0.7, stream: false
+        };
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        try {
+            const response = await root.fetch(hasKey ? provider.apiUrl : '/api/chat', {
+                method: 'POST',
+                headers: Object.assign({ 'Content-Type': 'application/json' },
+                    hasKey ? Object.assign({ Authorization: `Bearer ${provider.apiKey}` }, provider.extraHeaders || {}) : {}),
+                body: JSON.stringify(payload),
+                signal: controller.signal
+            });
+            let body;
+            try { body = await response.json(); } catch (error) {
+                if (error.name === 'AbortError') throw error;
+                throw new Error(`AI request returned invalid data (HTTP ${response.status}).`);
+            }
+            if (!body || typeof body !== 'object') throw new Error(`AI request returned invalid data (HTTP ${response.status}).`);
+            if (!response.ok || body.error) {
+                const detail = body.error && (body.error.message || body.error);
+                throw new Error(`AI request failed (HTTP ${response.status})${detail ? ': ' + String(detail).slice(0, 200) : '.'}`);
+            }
+            const reply = body.choices && body.choices[0] && body.choices[0].message && body.choices[0].message.content;
+            return parseGrowthDraft(reply);
+        } catch (error) {
+            if (error.name === 'AbortError') throw new Error('AI request timed out after 30 seconds.');
+            throw error;
+        } finally {
+            clearTimeout(timeout);
+        }
+    }
+
+    async function runGrowthWork() {
+        if (growthRunning || !isUnlocked()) return;
+        if (!root.navigator.locks || typeof root.navigator.locks.request !== 'function') {
+            mutate(s => { s.growth.error = 'Automatic growth work requires a browser with Web Locks support.'; });
+            if (modal && modal.classList.contains('active') && view === 'dashboard') render(true);
+            return;
+        }
+        growthRunning = true;
+        try {
+            await root.navigator.locks.request('nova-passive-income-growth', { ifAvailable: true }, async lock => {
+                if (!lock) return;
+                const state = loadState();
+                const growth = state.growth;
+                const now = Date.now();
+                if (!isUnlocked() || state.settings.paused || !growth.enabled || !growth.focus || now - growth.lastAttempt < GROWTH_INTERVAL_MS) return;
+                if (growth.assets.length >= GROWTH_MAX_ASSETS) {
+                    mutate(s => { s.growth.enabled = false; s.growth.error = 'Draft limit reached; delete a draft and restart growth work.'; });
+                    return;
+                }
+                if (!mutate(s => { s.growth.lastAttempt = now; s.growth.error = ''; })) return;
+                if (modal && modal.classList.contains('active') && view === 'dashboard') render(true);
+                try {
+                    const draft = await requestGrowthDraft(growth);
+                    mutate(s => {
+                        if (!isUnlocked() || s.settings.paused || !s.growth.enabled || s.growth.runId !== growth.runId || s.growth.lastAttempt !== now) return;
+                        if (s.growth.assets.some(item => item.title.toLowerCase() === draft.title.toLowerCase())) {
+                            s.growth.error = 'The model repeated an existing draft; no duplicate was saved.';
+                            return;
+                        }
+                        s.growth.assets.push(Object.assign({ id: uid(), createdAt: now }, draft));
+                        s.growth.completed = (Number(s.growth.completed) || 0) + 1;
+                        pushActivity(s, `Created growth draft "${draft.title}" for review.`);
+                    });
+                } catch (error) {
+                    console.error('Growth work failed:', error);
+                    mutate(s => {
+                        if (s.growth.runId === growth.runId && s.growth.lastAttempt === now) s.growth.error = `${error.message || 'AI request failed.'} Next automatic attempt is after 24 hours.`;
+                    });
+                }
+            });
+        } catch (error) {
+            console.error('Could not run growth work:', error);
+            mutate(s => { s.growth.error = 'Could not start growth work. Check browser storage and try again.'; });
+        } finally {
+            growthRunning = false;
+            if (modal && modal.classList.contains('active') && view === 'dashboard') render(true);
+        }
+    }
+
+    function applyGrowthSchedule() {
+        if (growthTimer) { clearInterval(growthTimer); growthTimer = null; }
+        const state = loadState();
+        if (isUnlocked() && !state.settings.paused && state.growth.enabled) {
+            runGrowthWork();
+            growthTimer = setInterval(runGrowthWork, 60000);
+        }
     }
 
     // Asks the connector for new confirmed earnings. Without one, nothing is recorded and AI5 says so.
@@ -899,13 +1098,22 @@
         const mobileBtn = doc.getElementById('mobilePassiveIncomeBtn');
         if (mobileBtn) mobileBtn.hidden = !unlocked;
         applySchedule();
+        applyGrowthSchedule();
     }
 
     function init() {
         injectStyles();
         if (root.NovaSecrets) root.NovaSecrets.register(UNLOCK_PASSWORD, () => {
+            if (isUnlocked() && !mutate(s => { s.growth.runId = uid(); })) {
+                throw new Error('Could not save growth state');
+            }
             root.localStorage.setItem(UNLOCK_KEY, String(!isUnlocked()));
             syncVisibility();
+        });
+        root.addEventListener('storage', e => {
+            if (e.key !== STORE_KEY && e.key !== UNLOCK_KEY && e.key !== null) return;
+            syncVisibility();
+            if (modal && modal.classList.contains('active') && view === 'dashboard') render(true);
         });
         syncVisibility();
     }

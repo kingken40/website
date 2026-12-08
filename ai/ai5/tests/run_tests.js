@@ -70,6 +70,93 @@ test('secret unlock dialog handles both triggers, invalid words and storage fail
     assert.strictEqual(active.has('active'), true);
 });
 
+test('growth requests send only the chosen focus and report provider errors', async () => {
+    let response, sent;
+    const root = {
+        fetch: async (url, options) => { sent = { url, payload: JSON.parse(options.body) }; return response; }
+    };
+    const request = load(slice(read('nova_passive_income.js'), '    async function requestGrowthDraft', '    async function runGrowthWork'), {
+        root, AbortController, setTimeout, clearTimeout,
+        parseGrowthDraft: require('../scripts/nova_passive_income.js').parseGrowthDraft
+    });
+    const focus = { focus: 'Gardeners WEB SEARCH TASK: tips', assets: [{ title: 'Previous draft' }] };
+    response = {
+        ok: true, status: 200,
+        json: async () => ({ choices: [{ message: { content: JSON.stringify({
+            title: 'Garden plan', opportunity: 'A possible idea for new gardeners', content: 'Useful planning guidance. '.repeat(20)
+        }) } }] })
+    };
+    assert.strictEqual((await request.requestGrowthDraft(focus)).title, 'Garden plan');
+    assert.strictEqual(sent.url, '/api/chat');
+    assert.strictEqual(sent.payload.messages.length, 1);
+    assert.ok(sent.payload.messages[0].content.includes('Gardeners'));
+    assert.ok(sent.payload.messages[0].content.includes('Previous draft'));
+    assert.ok(!sent.payload.messages[0].content.includes('WEB SEARCH TASK:'));
+    response = { ok: false, status: 503, json: async () => ({ error: 'No AI key configured' }) };
+    await assert.rejects(request.requestGrowthDraft(focus), /503.*No AI key configured/);
+    response = { ok: true, status: 200, json: async () => null };
+    await assert.rejects(request.requestGrowthDraft(focus), /invalid data/);
+});
+
+test('growth worker respects locking, daily cadence, cancellation and storage failure', async () => {
+    let state = {
+        growth: { enabled: true, focus: 'Gardeners', lastAttempt: 0, runId: 'first', assets: [], completed: 0 },
+        settings: { paused: false }, activity: [], ledger: []
+    };
+    let requests = 0, lockAvailable = true, failSave = false, finish;
+    const root = {
+        navigator: { locks: { request: async (name, options, callback) => callback(lockAvailable ? {} : null) } }
+    };
+    const worker = load(`
+        let growthRunning = false, growthTimer = null, modal = null, view = 'dashboard';
+        const GROWTH_INTERVAL_MS = 86400000, GROWTH_MAX_ASSETS = 30;
+        ${slice(read('nova_passive_income.js'), '    async function runGrowthWork()', '    // Asks the connector')}
+    `, {
+        root, console: { error() {} },
+        isUnlocked: () => true,
+        loadState: () => JSON.parse(JSON.stringify(state)),
+        mutate: fn => {
+            if (failSave) return false;
+            const copy = JSON.parse(JSON.stringify(state));
+            fn(copy);
+            state = copy;
+            return true;
+        },
+        requestGrowthDraft: () => { requests++; return new Promise(resolve => { finish = resolve; }); },
+        uid: () => 'draft-1',
+        pushActivity: (s, text) => s.activity.push({ text })
+    });
+    const draft = { title: 'Garden plan', opportunity: 'An unverified idea for gardeners', content: 'Practical material' };
+
+    lockAvailable = false;
+    await worker.runGrowthWork();
+    assert.strictEqual(requests, 0);
+    lockAvailable = true;
+    const first = worker.runGrowthWork();
+    await worker.runGrowthWork();
+    assert.strictEqual(requests, 1);
+    finish(draft);
+    await first;
+    assert.strictEqual(state.growth.assets.length, 1);
+    assert.strictEqual(state.growth.completed, 1);
+    assert.strictEqual(state.ledger.length, 0);
+    await worker.runGrowthWork();
+    assert.strictEqual(requests, 1);
+
+    state.growth.lastAttempt = 0;
+    const stale = worker.runGrowthWork();
+    state.growth.runId = 'changed-after-stop';
+    finish({ ...draft, title: 'Stale draft' });
+    await stale;
+    assert.strictEqual(state.growth.assets.length, 1);
+    assert.strictEqual(state.growth.completed, 1);
+
+    state.growth.lastAttempt = 0;
+    failSave = true;
+    await worker.runGrowthWork();
+    assert.strictEqual(requests, 2);
+});
+
 // ---------- Audio transcription and lecture mode ----------
 const filesSrc = read('nova_runtime_files.js');
 const audio = load(slice(filesSrc, 'function formatAudioTimestamp', 'function encodeMonoWav'));

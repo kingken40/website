@@ -4,6 +4,15 @@ const PI = require('../scripts/nova_passive_income.js');
 const now = new Date(2026, 10, 5, 15, 0, 0).getTime(); // Thu Nov 5 2026
 const day = 86400000;
 assert.strictEqual(PI.defaultState().productDraft, null);
+assert.strictEqual(PI.defaultState().growth.enabled, false);
+const work = PI.parseGrowthDraft(JSON.stringify({
+    title: 'Starter worksheet',
+    opportunity: 'A worksheet may help an audience organize their work.',
+    content: 'A useful worksheet section. '.repeat(20)
+}));
+assert.strictEqual(work.title, 'Starter worksheet');
+assert.throws(() => PI.parseGrowthDraft('not JSON'), /valid draft data/);
+assert.throws(() => PI.parseGrowthDraft(JSON.stringify({ title: 'Short', opportunity: 'Potential audience opportunity', content: 'Too short' })), /incomplete draft/);
 const template = PI.demoProductTemplate();
 const templateCheck = PI.validateProductDraft(template);
 assert.strictEqual(templateCheck.valid, true);
