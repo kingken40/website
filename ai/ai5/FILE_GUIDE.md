@@ -77,7 +77,7 @@ This folder contains the N.O.V.A / JARVIS voice assistant project. It is split i
 
 ## `scripts/nova_passive_income.js` and `scripts/nova_secret_unlock.js`
 
-- In the JARVIS page, click the desktop arc reactor or mobile avatar three times quickly and enter `earn` to show or hide Passive Income. The same unlock accepts `apply` for Auto-Apply.
+- In the JARVIS page, click the desktop arc reactor or mobile avatar three times within 1.5 seconds, then enter `earn` in the unlock dialog to show or hide Passive Income. Enter `apply` in the same dialog to toggle Auto-Apply.
 - Income sources, manually recorded transactions, payout information, and unlock state are saved in the browser's local storage. Recording a payout does not transfer money.
 - The dashboard checks `/api/passive-income/sync` on opening and every 15 minutes while unpaused. No connector is included yet; enter confirmed earnings and expenses manually. Spending, account access, and contracts require approval.
 - Run `node tests\passive_income.test.js` from the `ai5` directory for the logic tests.

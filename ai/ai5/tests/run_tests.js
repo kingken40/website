@@ -25,6 +25,51 @@ function load(code, extra = {}) {
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 
+test('secret unlock dialog handles both triggers, invalid words and storage failures', () => {
+    const makeElement = () => ({
+        listeners: {}, dataset: {}, isConnected: true,
+        addEventListener(name, fn) { this.listeners[name] = fn; },
+        focus() {},
+        setAttribute() {}
+    });
+    const desktop = makeElement(), mobile = makeElement();
+    const form = makeElement(), input = makeElement(), error = makeElement(), close = makeElement();
+    const active = new Set();
+    const dialog = Object.assign(makeElement(), {
+        classList: { add: name => active.add(name), remove: name => active.delete(name) },
+        querySelector(selector) {
+            return { '#secretUnlockForm': form, '#secretUnlockCode': input, '#secretUnlockError': error, '.modal-close': close }[selector];
+        },
+        querySelectorAll: () => [close, input]
+    });
+    let created = false, toggles = 0;
+    const document = {
+        readyState: 'complete',
+        querySelectorAll: () => [desktop, mobile],
+        getElementById: () => created ? dialog : null,
+        createElement: () => dialog,
+        body: { appendChild() { created = true; } }
+    };
+    const window = { document };
+    load(read('nova_secret_unlock.js'), { window, document, console: { error() {} }, setTimeout: () => 1, clearTimeout() {} });
+    window.NovaSecrets.register('apply', () => { toggles++; });
+    window.NovaSecrets.register('earn', () => { throw new Error('Storage unavailable'); });
+    for (let i = 0; i < 3; i++) desktop.listeners.click();
+    assert.strictEqual(active.has('active'), true);
+    input.value = 'wrong';
+    form.listeners.submit({ preventDefault() {} });
+    assert.match(error.textContent, /not recognized/);
+    input.value = ' APPLY ';
+    form.listeners.submit({ preventDefault() {} });
+    assert.strictEqual(toggles, 1);
+    assert.strictEqual(active.has('active'), false);
+    for (let i = 0; i < 3; i++) mobile.listeners.click();
+    input.value = 'earn';
+    form.listeners.submit({ preventDefault() {} });
+    assert.match(error.textContent, /Could not save/);
+    assert.strictEqual(active.has('active'), true);
+});
+
 // ---------- Audio transcription and lecture mode ----------
 const filesSrc = read('nova_runtime_files.js');
 const audio = load(slice(filesSrc, 'function formatAudioTimestamp', 'function encodeMonoWav'));

@@ -400,6 +400,7 @@
         // First-time screen: one field, one button.
         if (!state.sources.length && !state.settings.setupDone) {
             return `
+                <div class="pi-shop-banner" role="status">No income connector is built in. Enabling this button does not create income or run a business automatically.</div>
                 ${renderShopEntry()}
                 <div class="pi-start">
                     <div class="pi-start-title">Let's get started</div>
@@ -425,6 +426,7 @@
             : state.sources.length ? `<input type="hidden" name="sourceId" value="${esc(state.sources[0].id)}">` : '';
 
         return `
+            <div class="pi-shop-banner" role="status">No income connector is built in. This dashboard does not generate income automatically.</div>
             ${renderShopEntry()}
             <div class="pi-total"><div class="pi-total-label">Total Revenue</div><div class="pi-total-value">${formatMoney(st.total)}</div></div>
             <div class="pi-periods">${stat('Today', formatMoney(st.today))}${stat('This Week', formatMoney(st.week))}${stat('This Month', formatMoney(st.month))}</div>
@@ -902,7 +904,7 @@
     function init() {
         injectStyles();
         if (root.NovaSecrets) root.NovaSecrets.register(UNLOCK_PASSWORD, () => {
-            try { root.localStorage.setItem(UNLOCK_KEY, String(!isUnlocked())); } catch (e) { /* storage blocked */ }
+            root.localStorage.setItem(UNLOCK_KEY, String(!isUnlocked()));
             syncVisibility();
         });
         syncVisibility();

@@ -1140,6 +1140,26 @@ body {
     justify-content: center;
 }
 
+.secret-unlock-form {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    color: #fff;
+}
+
+.secret-unlock-form input,
+.secret-unlock-form button {
+    padding: 0.75rem;
+    border: 1px solid rgba(0, 170, 255, 0.5);
+    border-radius: 8px;
+    background: #002244;
+    color: #fff;
+    font: inherit;
+}
+
+.secret-unlock-form button { cursor: pointer; }
+.secret-unlock-form p:empty { display: none; }
+
 .modal-content {
     background: linear-gradient(145deg, rgba(0, 34, 68, 0.9), rgba(0, 17, 34, 0.9));
     border: 2px solid rgba(0, 170, 255, 0.3);

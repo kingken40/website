@@ -832,7 +832,7 @@
         injectStyles();
         // The shared secret gate owns the 3-click trigger; the same password toggles the feature off again.
         if (root.NovaSecrets) root.NovaSecrets.register(UNLOCK_PASSWORD, () => {
-            save(UNLOCK_KEY, !isUnlocked());
+            if (!save(UNLOCK_KEY, !isUnlocked())) throw new Error('Auto-Apply unlock state could not be saved');
             syncVisibility();
         });
         syncVisibility();
