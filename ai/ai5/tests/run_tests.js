@@ -2364,6 +2364,74 @@ test('Direct mode setting is exposed and applied to replies', () => {
     assert.ok(aiSrc.includes('${directModeNote}]'));
 });
 
+test('Music Mode analyzes audio and uses saved analyses and preferences in conversation', async () => {
+    const elements = {};
+    function element(id) {
+        return elements[id] || (elements[id] = {
+            id, listeners: {}, children: [], value: '', files: [], textContent: '', disabled: false,
+            classList: { add() {}, remove() {} },
+            addEventListener(type, fn) { this.listeners[type] = fn; },
+            append(...items) { this.children.push(...items); },
+            replaceChildren() { this.children = []; this.textContent = ''; },
+            querySelectorAll() { return []; },
+            focus() {}
+        });
+    }
+    const document = { readyState: 'complete', activeElement: element('focus'), getElementById: element, createElement: () => element('created-' + Math.random()) };
+    const store = {};
+    const requests = [];
+    const root = {
+        document, localStorage: { getItem: key => store[key] || null, setItem: (key, value) => { store[key] = value; } },
+        confirm: () => true,
+        fetch: async (url, options) => {
+            requests.push({ url, payload: JSON.parse(options.body) });
+            return { ok: true, json: async () => ({ status: 'completed', output: [{ content: [{ type: 'output_text', text: requests.length === 1 ? 'Warm synths and steady drums.' : 'Your saved track features warm synths.' }] }] }) };
+        }
+    };
+    class Reader {
+        readAsDataURL() { this.result = 'data:audio/mpeg;base64,YXVkaW8='; this.onload(); }
+    }
+    load(read('nova_music_mode.js'), { window: root, document, FileReader: Reader, OPENROUTER_API_KEY: 'test-key' });
+    element('musicPreferences').value = 'I like warm synths';
+    element('musicSavePreferences').listeners.click();
+    element('musicDetail').value = 'technical';
+    element('musicFiles').files = [{ name: 'demo.mp3', size: 5, type: 'audio/mpeg' }];
+    await element('musicAnalyze').listeners.click();
+    assert.strictEqual(requests[0].url, 'https://openrouter.ai/api/v1/responses');
+    assert.strictEqual(requests[0].payload.input[0].content[1].input_audio.data, 'YXVkaW8=');
+    assert.strictEqual(requests[0].payload.input[0].content[1].input_audio.format, 'mp3');
+    const stored = JSON.parse(store.nova_music_mode_v1);
+    assert.strictEqual(stored.tracks[0].analysis, 'Warm synths and steady drums.');
+    assert.strictEqual(stored.preferences, 'I like warm synths');
+    assert.ok(!store.nova_music_mode_v1.includes('YXVkaW8='));
+    element('musicQuestion').value = 'Make a playlist';
+    await element('musicSend').listeners.click();
+    assert.match(requests[1].payload.input[0].content[0].text, /I like warm synths/);
+    assert.match(requests[1].payload.input[0].content[0].text, /Warm synths and steady drums/);
+    element('musicQuestion').value = 'Why?';
+    await element('musicSend').listeners.click();
+    assert.strictEqual(requests[2].payload.input[2].content[0].type, 'output_text');
+    assert.match(requests[2].payload.input[2].content[0].text, /warm synths/);
+    element('musicFiles').files = [{ name: 'big.wav', size: 11 * 1024 * 1024 }];
+    await element('musicAnalyze').listeners.click();
+    assert.match(element('musicStatus').textContent, /at most 10 MB/);
+    assert.strictEqual(requests.length, 3);
+    element('musicClearLibrary').listeners.click();
+    assert.deepStrictEqual(JSON.parse(store.nova_music_mode_v1), { tracks: [], preferences: '' });
+});
+
+test('Music Mode reports unsupported formats and provider errors', async () => {
+    const music = require('../scripts/nova_music_mode.js');
+    assert.throws(() => music.formatForFile({ name: 'song.flac', type: 'audio/flac' }), /MP3 or WAV/);
+    assert.throws(() => music.extractResponse({ status: 'failed', output: [] }), /did not complete/);
+    await assert.rejects(music.requestMusic('', []), /OpenRouter API key/);
+    const module = { exports: {} };
+    load(read('nova_music_mode.js'), {
+        module, window: { fetch: async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'Rate limit' } }) }) }
+    });
+    await assert.rejects(module.exports.requestMusic('key', []), /429.*Rate limit/);
+});
+
 // ---------- Run ----------
 async function runTests() {
     let failed = 0;

@@ -6,7 +6,7 @@
     <link rel="manifest" href="nova.webmanifest">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <title>N.O.V.A - AI Professor v5 | Voice-Enabled Assistant</title>
-    <link rel="stylesheet" href="../styles/nova_styles.css?v=20261207">
+    <link rel="stylesheet" href="../styles/nova_styles.css?v=20261207-2135">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
@@ -48,8 +48,8 @@
                 </div>
             </div>
             <div class="nova-update-dates" aria-label="Last updated">
-                <div><i class="fas fa-desktop" aria-hidden="true"></i><span>Desktop Updated: <time datetime="2026-12-07T19:16">12/07/2026 07:16 PM</time></span></div>
-                <div><i class="fas fa-mobile-alt" aria-hidden="true"></i><span>Mobile Updated: <time datetime="2026-12-07T19:16">12/07/2026 07:16 PM</time></span></div>
+                <div><i class="fas fa-desktop" aria-hidden="true"></i><span>Desktop Updated: <time datetime="2026-12-07T21:35">12/07/2026 09:35 PM</time></span></div>
+                <div><i class="fas fa-mobile-alt" aria-hidden="true"></i><span>Mobile Updated: <time datetime="2026-12-07T21:35">12/07/2026 09:35 PM</time></span></div>
             </div>
             <h2 class="mobile-ai-name">N.O.V.A</h2>
             <p class="mobile-ai-subtitle">Networking Orthogonal Virtual Assistant</p>
@@ -94,6 +94,9 @@
 
         <!-- Call controls -->
         <div class="mobile-call-controls" role="toolbar" aria-label="Call controls">
+            <button class="mobile-ctrl-btn" id="mobileMusicModeBtn" type="button" title="Music Mode" aria-label="Open Music Mode">
+                <i class="fas fa-music" aria-hidden="true"></i><span>Music</span>
+            </button>
             <button class="mobile-ctrl-btn" id="mobilePassiveIncomeBtn" type="button" hidden
                     title="Passive Income dashboard" aria-label="Passive Income"
                     onclick="document.getElementById('passiveIncomeBtn')?.click();">
@@ -186,8 +189,8 @@
             <div class="arc-ring arc-ring-3"></div>
         </div>
         <div class="nova-update-dates" aria-label="Last updated">
-            <div><i class="fas fa-desktop" aria-hidden="true"></i><span>Desktop Updated: <time datetime="2026-12-07T19:16">12/07/2026 07:16 PM</time></span></div>
-            <div><i class="fas fa-mobile-alt" aria-hidden="true"></i><span>Mobile Updated: <time datetime="2026-12-07T19:16">12/07/2026 07:16 PM</time></span></div>
+            <div><i class="fas fa-desktop" aria-hidden="true"></i><span>Desktop Updated: <time datetime="2026-12-07T21:35">12/07/2026 09:35 PM</time></span></div>
+            <div><i class="fas fa-mobile-alt" aria-hidden="true"></i><span>Mobile Updated: <time datetime="2026-12-07T21:35">12/07/2026 09:35 PM</time></span></div>
         </div>
         <h1 class="nova-title">N.O.V.A</h1>
         <p class="nova-subtitle">Networking Orthogonal Virtual Assistant</p>
@@ -282,6 +285,9 @@
                 <span class="chat-status">Ready</span>
             </div>
             <div class="chat-controls">
+                <button class="control-btn" id="musicModeBtn" type="button" title="Music Mode" aria-label="Open Music Mode">
+                    <i class="fas fa-music" aria-hidden="true"></i>
+                </button>
                 <button class="control-btn" id="screenShareBtn" type="button" title="Screen share: let the AI see your screen" aria-pressed="false">
                     <i class="fas fa-eye"></i>
                 </button>
@@ -801,6 +807,37 @@
         </div>
     </div>
 
+    <div class="modal" id="musicModeModal" role="dialog" aria-modal="true" aria-labelledby="musicModeTitle">
+        <div class="modal-content music-mode-content">
+            <div class="modal-header">
+                <h3 id="musicModeTitle"><i class="fas fa-music" aria-hidden="true"></i> Music Mode</h3>
+                <button class="modal-close" id="closeMusicMode" type="button" aria-label="Close Music Mode">&times;</button>
+            </div>
+            <p>Listen, explore your sound, and make something new together.</p>
+            <p class="music-note">MP3 or WAV, up to 10 MB per track. Audio is sent to OpenRouter's Gemini model and may incur charges. Add an OpenRouter key in Settings. Audio is not saved; analyses and preferences stay in this browser.</p>
+            <label for="musicFiles">Upload tracks, demos, or clips</label>
+            <input id="musicFiles" type="file" accept=".mp3,.wav,audio/mpeg,audio/wav" multiple>
+            <label for="musicDetail">Explanation style</label>
+            <select id="musicDetail"><option value="simple">Simple</option><option value="technical">Technical</option></select>
+            <button type="button" id="musicAnalyze">Analyze selected tracks</button>
+            <p id="musicStatus" role="status" aria-live="polite"></p>
+            <label for="musicPreferences">Your favorites and preferences</label>
+            <textarea id="musicPreferences" rows="3" maxlength="4000" placeholder="Genres, artists, sounds, production styles, or what you like..."></textarea>
+            <div class="music-actions">
+                <button type="button" id="musicSavePreferences">Save preferences</button>
+                <button type="button" id="musicClearLibrary">Clear music library and preferences</button>
+            </div>
+            <h4>Analyzed tracks</h4>
+            <div id="musicLibrary"></div>
+            <h4>Talk about music</h4>
+            <p class="music-note">Ask for comparisons, a music profile, recommendations, playlists, influences, or a music-generation prompt. Past analyses are used as context, not your complete listening history.</p>
+            <div id="musicConversation" aria-live="polite"></div>
+            <label for="musicQuestion">Your message</label>
+            <textarea id="musicQuestion" rows="3" maxlength="4000" placeholder="What patterns do you hear across my tracks?"></textarea>
+            <button type="button" id="musicSend">Send</button>
+        </div>
+    </div>
+
     <div class="modal" id="screenShareAssistantModal" role="dialog" aria-modal="true" aria-labelledby="screenShareAssistantTitle">
         <div class="modal-content" style="max-width: 430px;">
             <div class="modal-header">
@@ -946,6 +983,7 @@
     <script src="../scripts/nova_secret_unlock.js?v=20261207"></script>
     <script src="../scripts/nova_auto_apply.js?v=20261207"></script>
     <script src="../scripts/nova_passive_income.js?v=20261207-1916"></script>
+    <script src="../scripts/nova_music_mode.js?v=20261207-2135"></script>
     <!-- ===== END MOBILE INIT ===== -->
 </body>
 </html>

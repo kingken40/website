@@ -1140,6 +1140,71 @@ body {
     justify-content: center;
 }
 
+.music-mode-content {
+    max-width: 760px;
+    color: #fff;
+}
+
+.music-mode-content label,
+.music-mode-content h4 {
+    display: block;
+    margin: 1rem 0 0.4rem;
+    color: #9edfff;
+}
+
+.music-mode-content input,
+.music-mode-content select,
+.music-mode-content textarea {
+    width: 100%;
+    padding: 0.65rem;
+    border: 1px solid rgba(0, 170, 255, 0.4);
+    border-radius: 8px;
+    background: #001b31;
+    color: #fff;
+    font: inherit;
+}
+
+.music-mode-content button:not(.modal-close) {
+    margin-top: 0.6rem;
+    padding: 0.65rem 0.85rem;
+    border: 1px solid #0088cc;
+    border-radius: 8px;
+    background: #003553;
+    color: #fff;
+    cursor: pointer;
+    font: inherit;
+}
+
+.music-mode-content button:disabled {
+    opacity: 0.5;
+    cursor: wait;
+}
+
+.music-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+}
+
+.music-note {
+    margin: 0.75rem 0;
+    color: #b6cddd;
+    font-size: 0.9rem;
+    line-height: 1.5;
+}
+
+#musicStatus { color: #9edfff; white-space: pre-wrap; }
+#musicLibrary, #musicConversation { display: grid; gap: 0.6rem; }
+.music-entry {
+    padding: 0.75rem;
+    border: 1px solid rgba(0, 170, 255, 0.25);
+    border-radius: 8px;
+    background: rgba(0, 17, 34, 0.7);
+    overflow-wrap: anywhere;
+}
+.music-entry p { white-space: pre-wrap; line-height: 1.5; margin: 0.5rem 0 0; }
+.music-entry summary { cursor: pointer; }
+
 .secret-unlock-form {
     display: flex;
     flex-direction: column;
