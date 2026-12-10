@@ -1757,7 +1757,7 @@ test('video generation settings and creation intent are available across AI5 pag
         const html = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
         assert.ok(html.includes('id="falVideoApiKey"'), page);
         const artifactScript = html.indexOf('<script src="../scripts/nova_runtime_artifacts.js"></script>');
-        assert.ok(artifactScript >= 0 && artifactScript < html.indexOf('<script src="../scripts/nova_runtime_ai.js"></script>'),
+        assert.ok(artifactScript >= 0 && artifactScript < html.indexOf('<script src="../scripts/nova_runtime_ai.js'),
             `${page}: artifact generation must load before the AI runtime`);
         const apiStyle = id => html.match(new RegExp(`<input[^>]*id="${id}"[^>]*style="([^"]+)"`))?.[1];
         assert.ok(apiStyle('falVideoApiKey'), `${page}: video key input has styling`);
@@ -2405,6 +2405,13 @@ test('Music Mode analyzes audio and uses saved analyses and preferences in conve
     assert.strictEqual(stored.tracks[0].analysis, 'Warm synths and steady drums.');
     assert.strictEqual(stored.preferences, 'I like warm synths');
     assert.ok(!store.nova_music_mode_v1.includes('YXVkaW8='));
+    assert.match(root.NovaMusic.getSavedMusicContext('What do you think about my song?', []), /Warm synths and steady drums/);
+    assert.match(root.NovaMusic.getSavedMusicContext('What do you think about it?', []), /demo.mp3/);
+    assert.match(root.NovaMusic.getSavedMusicContext('Who sings it?', []), /demo.mp3/);
+    assert.match(root.NovaMusic.getSavedMusicContext('Tell me more about it', [{ content: 'My song' }]), /demo.mp3/);
+    assert.strictEqual(root.NovaMusic.getSavedMusicContext('What is the weather?', []), '');
+    assert.strictEqual(root.NovaMusic.getSavedMusicContext('Summarize my uploaded document', []), '');
+    assert.strictEqual(root.NovaMusic.getSavedMusicContext('Tell me more about it', [{ content: 'The weather' }]), '');
     element('musicQuestion').value = 'Make a playlist';
     await element('musicSend').listeners.click();
     assert.match(requests[1].payload.input[0].content[0].text, /I like warm synths/);
@@ -2419,6 +2426,49 @@ test('Music Mode analyzes audio and uses saved analyses and preferences in conve
     assert.strictEqual(requests.length, 3);
     element('musicClearLibrary').listeners.click();
     assert.deepStrictEqual(JSON.parse(store.nova_music_mode_v1), { tracks: [], preferences: '' });
+    assert.strictEqual(root.NovaMusic.getSavedMusicContext('What about my song?', []), '');
+});
+
+test('ordinary chat uses saved music across new chats and bypasses automatic web search', () => {
+    const root = {
+        localStorage: { getItem: () => JSON.stringify({ preferences: 'Warm synths', tracks: [{ name: 'demo.mp3', analysis: 'Soft drums and synths' }] }) }
+    };
+    const sandbox = load(read('nova_music_mode.js'), { window: root });
+    const web = load(slice(aiSrc, 'const _WEB_URL_RE', 'function prepareOpenAIMessages'), {
+        window: root, persistentMaterial: [], conversationHistory: []
+    });
+    assert.strictEqual(web._resolveWebIntent('What is the song I uploaded?'), null);
+    assert.strictEqual(web._resolveWebIntent('What is the name of the song?'), null);
+    assert.strictEqual(web._resolveWebIntent('Who sings it?'), null);
+    assert.strictEqual(web._resolveWebIntent('Search the web for the song I uploaded').type, 'search');
+    assert.strictEqual(web._resolveWebIntent('What is music?').type, 'auto');
+    const aiChat = load(slice(aiSrc, 'function prepareOpenAIMessages', '// Note: Default responses removed'), {
+        window: root, localStorage: { getItem: () => null }, console: { log() {} },
+        personalities: { Nova: { name: 'Nova', style: 'assistant' } },
+        conversationHistory: [], persistentMaterial: [],
+        _resolveWebIntent: () => null, shouldInjectOwnerKnowledge: () => false,
+        shouldInjectKnowledgeBaseContext: () => false, getIdentityKnowledgeBaseContext: () => '',
+        getnovaStyleReferenceContext: () => '', getNoveltyMemoryContext: () => '',
+        getUserProfileContext: () => '', getRealtimeContextString: () => '',
+        assistantPresetSelections: {}, resolveActivePersonalityPreset: () => null,
+        getPersonalityInfluence: () => 'default', PERSONALITY_INFLUENCE_LEVELS: { default: {} },
+        ultraShortResponseModeEnabled: false, shortResponseModeEnabled: false, autoResponseLengthEnabled: false,
+        assistantPersonalities: {}, groupChatEnabled: false, summarizeMessageForContext: content => content,
+        CONTEXT_HISTORY_CHAR_LIMIT_SLIM: 1000, CONTEXT_HISTORY_CHAR_LIMIT: 2000,
+        CONTEXT_HISTORY_TOTAL_CHARS_SLIM: 1000, CONTEXT_HISTORY_TOTAL_CHARS: 6000
+    });
+    const messages = aiChat.prepareOpenAIMessages('What is the song I uploaded?', 'Nova');
+    const memory = messages.find(item => typeof item.content === 'string' && item.content.includes('SAVED MUSIC LIBRARY'));
+    assert.ok(memory);
+    assert.strictEqual(memory.role, 'user');
+    assert.match(memory.content, /demo.mp3/);
+    assert.match(memory.content, /Soft drums and synths/);
+    assert.match(memory.content, /not audio attached/);
+    aiChat.conversationHistory = [];
+    assert.match(aiChat.prepareOpenAIMessages('Tell me about my track', 'Nova').map(item => item.content).join('\n'), /Soft drums and synths/);
+    aiChat.conversationHistory = [];
+    assert.ok(!aiChat.prepareOpenAIMessages('What is the weather?', 'Nova').map(item => item.content).join('\n').includes('SAVED MUSIC LIBRARY'));
+    assert.ok(sandbox);
 });
 
 test('Music Mode reports unsupported formats and provider errors', async () => {

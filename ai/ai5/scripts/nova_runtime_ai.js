@@ -1017,6 +1017,9 @@ function _resolveWebIntent(message) {
     const explicit = _detectWebIntent(message);
     if (explicit) return explicit;
 
+    if ((/\b(my|our|this|that|it|its|uploaded|upload|analyzed|analysed|listened|similar|last|recent)\b/i.test(request) ||
+        /\b(?:what|which)\b.{0,30}\b(?:song|track)\b/i.test(request)) &&
+        window.NovaMusic?.getSavedMusicContext(request, typeof conversationHistory === 'undefined' ? [] : conversationHistory)) return null;
     if (_LOCAL_TASK_RE.test(request)) return null;
     if (_CONVERSATIONAL_RE.test(request) && !_FACT_LOOKUP_RE.test(request)) return null;
 
@@ -1398,6 +1401,8 @@ If live web blocks are included, treat them as current evidence and use them dir
     const materialContext = includeKnowledgeBase
         ? getPersistentMaterialContext(knowledgeBaseItems, isSlimContext ? 1800 : 12000, isSlimContext ? 900 : 2500)
         : '';
+    const musicContext = options.proactiveEvaluation || options.rawTask ? '' :
+        window.NovaMusic?.getSavedMusicContext(userMessage, conversationHistory, isSlimContext) || '';
     const noveltyContext = getNoveltyMemoryContext(userMessage, options);
     const profileContext = getUserProfileContext(userMessage);
     const realtimeContext = getRealtimeContextString({ slim: isSlimContext || isWebBackedRequest });
@@ -1561,6 +1566,8 @@ If live web blocks are included, treat them as current evidence and use them dir
         : presetConfig
             ? `[Voice requirement for this reply: answer as ${personaLabel} in a clearly "${presetConfig.name}" personality - ${presetConfig.instructions} ${PERSONALITY_INFLUENCE_LEVELS[getPersonalityInfluence(assistantKey)].text} Regardless of how earlier replies sounded.                 ${replyLengthText('Reply with one very short sentence (about 10 words or fewer), only the answer.', 'Answer in one or two short sentences maximum, only what was asked.',             'Give a full, detailed answer.')}${youUpNote}${solutionOfferNote}]`
                         : `[Voice requirement for this reply: answer as ${personaLabel} in your own distinct core persona, not a generic assistant voice. ${replyLengthText('Reply with one very short sentence (about 10 words or fewer), only the answer.', 'Answer in one or two short sentences maximum, only what was asked.',                         'Give a full, detailed answer.')}${youUpNote}${solutionOfferNote}]`).replace(/\]$/, `${directModeNote}]`);
+
+    if (musicContext) messages.push({ role: 'user', content: musicContext });
 
     // Add current user message
     const screenFrame = window.getScreenShareFrame?.(isAvon ? 'other' : 'nova');
