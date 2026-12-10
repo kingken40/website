@@ -2398,6 +2398,7 @@ test('Music Mode analyzes audio and uses saved analyses and preferences in conve
     element('musicFiles').files = [{ name: 'demo.mp3', size: 5, type: 'audio/mpeg' }];
     await element('musicAnalyze').listeners.click();
     assert.strictEqual(requests[0].url, 'https://openrouter.ai/api/v1/responses');
+    assert.strictEqual(requests[0].payload.model, 'google/gemini-3-flash-preview');
     assert.strictEqual(requests[0].payload.input[0].content[1].input_audio.data, 'YXVkaW8=');
     assert.strictEqual(requests[0].payload.input[0].content[1].input_audio.format, 'mp3');
     const stored = JSON.parse(store.nova_music_mode_v1);
@@ -2430,6 +2431,39 @@ test('Music Mode reports unsupported formats and provider errors', async () => {
         module, window: { fetch: async () => ({ ok: false, status: 429, json: async () => ({ error: { message: 'Rate limit' } }) }) }
     });
     await assert.rejects(module.exports.requestMusic('key', []), /429.*Rate limit/);
+});
+
+test('Music Mode retries unavailable models without retrying account or policy errors', async () => {
+    let responses = [];
+    const calls = [];
+    const module = { exports: {} };
+    load(read('nova_music_mode.js'), {
+        module, window: { fetch: async (url, options) => {
+            calls.push(JSON.parse(options.body));
+            const result = responses.shift();
+            return { ok: result.status === 200, status: result.status, json: async () => result.body };
+        } }
+    });
+    const error = (status, message) => ({ status, body: { error: { message } } });
+    responses = [error(404, 'No endpoints found for google/gemini-3-flash-preview.'), {
+        status: 200, body: { status: 'completed', output: [{ content: [{ type: 'output_text', text: 'Analysis' }] }] }
+    }];
+    const notices = [];
+    const input = [{ role: 'user', content: [{ type: 'input_audio', input_audio: { data: 'audio', format: 'mp3' } }] }];
+    assert.strictEqual(await module.exports.requestMusic('key', input, model => notices.push(model)), 'Analysis');
+    assert.deepStrictEqual(calls.map(call => call.model), ['google/gemini-3-flash-preview', 'google/gemini-3.1-flash-lite-preview']);
+    assert.deepStrictEqual(calls[0].input, calls[1].input);
+    assert.deepStrictEqual(notices, ['google/gemini-3.1-flash-lite-preview']);
+    for (const [status, message] of [[404, 'No endpoints found matching your data policy'], [404, 'No endpoints found for your data policy'], [402, 'Insufficient credits'], [500, 'Provider failed']]) {
+        calls.length = 0;
+        responses = [error(status, message)];
+        await assert.rejects(module.exports.requestMusic('key', input), new RegExp(message));
+        assert.strictEqual(calls.length, 1);
+    }
+    calls.length = 0;
+    responses = [error(404, 'No endpoints found for google/gemini-3-flash-preview'), error(404, 'No endpoints found for fallback')];
+    await assert.rejects(module.exports.requestMusic('key', input), /fallback/);
+    assert.strictEqual(calls.length, 2);
 });
 
 // ---------- Run ----------
