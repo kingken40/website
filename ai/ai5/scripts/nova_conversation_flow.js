@@ -429,6 +429,8 @@ function cancelEdit(messageId) {
     console.log('❌ Edit cancelled:', messageId);
 }
 
+var pendingLocalFileAction = null;
+
 function processUserMessage(userMessage, displayMessage = null) {
     window.noteAutoModeUserActivity?.();
     try {
@@ -506,21 +508,50 @@ function processUserMessage(userMessage, displayMessage = null) {
             updateContinuationButtonState();
             return;
         }
-        const folderName = requestedFolderName(userMessage);
-        if (folderName && displayMessage === null) {
+        let fileAction = displayMessage === null ? parseLocalFileAction(userMessage) : null;
+        if (pendingLocalFileAction && pendingLocalFileAction.history !== conversationHistory) pendingLocalFileAction = null;
+        if (!fileAction && pendingLocalFileAction && displayMessage === null &&
+            !/[?]/.test(userMessage) && !/^(?:cancel|never\s*mind|stop|what|who|why|how|where|when|please|can you|could you|tell me|show me)\b/i.test(userMessage.trim())) {
+            const name = userMessage.trim().replace(/^(?:name(?:d)?\s+(?:it\s+)?|call\s+it\s+|(?:the\s+)?name\s+is\s+)/i, '').replace(/^["']|["']$/g, '').trim();
+            if (validFolderName(name) && name.split(/\s+/).length <= 6) {
+                fileAction = { ...pendingLocalFileAction.action, name, missing: undefined };
+            } else {
+                fileAction = { type: 'invalid' };
+            }
+        }
+        if (pendingLocalFileAction && /^(?:cancel|never\s*mind|stop)[.! ]*$/i.test(userMessage.trim())) {
+            fileAction = { type: 'cancel' };
+        }
+        if (!fileAction && pendingLocalFileAction) pendingLocalFileAction = null;
+        if (fileAction) {
             addMessage(userMessage, 'user');
             const sender = groupChatEnabled && getExplicitGroupMessageTarget(userMessage) === 'other' ? 'Avon' : 'Nova';
-            const message = typeof window.showDirectoryPicker === 'function'
-                ? 'I can create that folder after you choose its parent location below.'
-                : 'This browser cannot create a folder for you. See below for the next step.';
+            let message;
+            if (fileAction.missing === 'name') {
+                pendingLocalFileAction = { action: fileAction, history: conversationHistory };
+                message = `What would you like to name the ${fileAction.kind === 'file' ? 'file' : 'folder'}?`;
+            } else {
+                pendingLocalFileAction = null;
+                if (fileAction.type === 'cancel') message = 'File action cancelled; nothing was changed.';
+                else if (fileAction.type === 'invalid') message = 'That name is not valid. Use a single file or folder name without a path.';
+                else if (fileAction.type === 'unsupported') message = 'Please specify one action and its exact file or folder name. For example: rename file old.txt to new.txt, or move file old.txt to folder Archive. Bulk organization and recursive deletion are not supported.';
+                else message = typeof window.showDirectoryPicker === 'function'
+                    ? 'Choose the parent folder below; I will report the result after the action.'
+                    : 'This browser cannot grant local directory access to AI5. Use a supported desktop browser or your device file manager.';
+            }
             addMessage(message, sender);
             conversationHistory.push({ role: 'user', content: userMessage, timestamp: new Date().toISOString() });
             conversationHistory.push({ role: 'assistant', speaker: sender, content: message, timestamp: new Date().toISOString() });
             const input = document.getElementById('messageInput');
             if (input) { input.value = ''; input.style.height = 'auto'; }
-            offerFolderCreation(folderName);
+            if (!fileAction.missing && !['cancel', 'invalid', 'unsupported'].includes(fileAction.type)) offerLocalFileAction(fileAction);
             isResponseInFlight = false;
             updateContinuationButtonState();
+            if (typeof window.speakText === 'function') {
+                const onEnd = window.isWakeWordSession && typeof window.restoreWakeListeningAfterResponse === 'function'
+                    ? () => window.restoreWakeListeningAfterResponse() : () => {};
+                speakAssistantResponse(message, sender, onEnd);
+            }
             return;
         }
         // Detect and save any personalization info from the message

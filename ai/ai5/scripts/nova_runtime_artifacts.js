@@ -496,6 +496,143 @@ function requestedFolderName(message) {
     return validFolderName(name) ? name : null;
 }
 
+function parseLocalFileAction(message) {
+    let text = String(message || '').trim();
+    if (/^(?:how (?:do|can|to)|what|why|explain|show me how|tell me how)\b/i.test(text)) return null;
+    text = text.replace(/^(?:(?:hey|please|nova|avon|can you|could you|would you)\s*[, ]+)+/i, '').replace(/[.!?]+\s*$/, '').trim();
+    if (!/^(?:create|make|rename|move|delete|remove|organize|organise)\b/i.test(text) ||
+        !/\b(?:file|files|folder|folders|directory|directories|downloads)\b/i.test(text)) return null;
+    if (/^(?:create|make)\b/i.test(text) &&
+        !/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:file|folder|directory)\b/i.test(text)) return null;
+    const startIn = /\bdownloads\b/i.test(text) ? 'downloads' : undefined;
+    const name = value => String(value || '').trim().replace(/^["']|["']$/g, '').trim();
+    const safeName = value => validFolderName(value) && !/\s(?:in|inside|under|at|and|then|into)\s/i.test(value);
+    let match = text.match(/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(folder|directory|file)(?:\s+(?:named|called)\s+(.+?))?(?:\s+(?:in|inside|under|at)\s+(?:(?:the|my)\s+)?(downloads)(?:\s+(?:folder|directory))?)?$/i);
+    if (match) {
+        const target = name(match[2]);
+        const kind = /^file$/i.test(match[1]) ? 'file' : 'directory';
+        if (!target) return { type: 'create', kind, startIn, missing: 'name' };
+        if (safeName(target)) return { type: 'create', kind, name: target, startIn };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^rename\s+(?:the\s+)?(file|folder|directory)\s+(?:named\s+|called\s+)?(.+?)\s+to\s+(.+)$/i);
+    if (match) {
+        const from = name(match[2]), to = name(match[3]);
+        if (safeName(from) && safeName(to) && from !== to)
+            return { type: 'rename', kind: /^file$/i.test(match[1]) ? 'file' : 'directory', name: from, destinationName: to, startIn };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^(?:move|organize|organise)\s+(?:the\s+)?(file|folder|directory)\s+(?:named\s+|called\s+)?(.+?)\s+(?:to|into)\s+(?:the\s+)?(?:folder|directory)\s+(.+)$/i);
+    if (match) {
+        const from = name(match[2]), destination = name(match[3]);
+        if (safeName(from) && safeName(destination) && from !== destination)
+            return { type: 'move', kind: /^file$/i.test(match[1]) ? 'file' : 'directory', name: from, destinationName: destination, startIn };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^(?:delete|remove)\s+(?:the\s+)?(file|folder|directory)\s+(?:named\s+|called\s+)?(.+)$/i);
+    if (match) {
+        const target = name(match[2]);
+        if (safeName(target)) return { type: 'delete', kind: /^file$/i.test(match[1]) ? 'file' : 'directory', name: target, startIn };
+        return { type: 'invalid' };
+    }
+    return { type: 'unsupported' };
+}
+
+async function performLocalFileAction(parent, action, confirmAction) {
+    const lookup = (directory, kind, name, options) => kind === 'file'
+        ? directory.getFileHandle(name, options) : directory.getDirectoryHandle(name, options);
+    if (action.type === 'create') {
+        try {
+            await lookup(parent, action.kind, action.name);
+            return `The ${action.kind === 'file' ? 'file' : 'folder'} "${action.name}" already exists in "${parent.name}"; nothing was changed.`;
+        } catch (error) {
+            if (error.name !== 'NotFoundError') throw error;
+        }
+        await lookup(parent, action.kind, action.name, { create: true });
+        return `${action.kind === 'file' ? 'File' : 'Folder'} "${action.name}" is ready in "${parent.name}".`;
+    }
+    const source = await lookup(parent, action.kind, action.name);
+    if (action.type === 'delete') {
+        if (!confirmAction(`Permanently delete ${action.kind === 'file' ? 'file' : 'empty folder'} "${action.name}" from "${parent.name}"? This cannot be undone.`))
+            return 'Deletion cancelled; nothing was changed.';
+        await parent.removeEntry(action.name, { recursive: false });
+        return `Deleted "${action.name}" from "${parent.name}".`;
+    }
+    if (action.type !== 'rename' && action.type !== 'move') throw new Error('Unsupported file action.');
+    const destination = action.type === 'move' ? await parent.getDirectoryHandle(action.destinationName) : parent;
+    const targetName = action.type === 'move' ? action.name : action.destinationName;
+    if (typeof source.move !== 'function') throw new Error('This browser does not support moving or renaming local items. No changes were made.');
+    try {
+        await destination.getFileHandle(targetName);
+        throw new Error(`An item named "${targetName}" already exists in "${destination.name}"; nothing was changed.`);
+    } catch (error) {
+        if (error.name !== 'NotFoundError' && error.name !== 'TypeMismatchError') throw error;
+        if (error.name === 'TypeMismatchError') throw new Error(`An item named "${targetName}" already exists in "${destination.name}"; nothing was changed.`);
+    }
+    try {
+        await destination.getDirectoryHandle(targetName);
+        throw new Error(`An item named "${targetName}" already exists in "${destination.name}"; nothing was changed.`);
+    } catch (error) {
+        if (error.name !== 'NotFoundError' && error.name !== 'TypeMismatchError') throw error;
+        if (error.name === 'TypeMismatchError') throw new Error(`An item named "${targetName}" already exists in "${destination.name}"; nothing was changed.`);
+    }
+    if (!confirmAction(`${action.type === 'move' ? 'Move' : 'Rename'} "${action.name}" in "${parent.name}" ${action.type === 'move' ? `to folder "${destination.name}"` : `to "${targetName}"`}?`))
+        return 'Action cancelled; nothing was changed.';
+    await source.move(destination, targetName);
+    return action.type === 'move'
+        ? `Moved "${action.name}" from "${parent.name}" to "${destination.name}".`
+        : `Renamed "${action.name}" to "${targetName}" in "${parent.name}".`;
+}
+
+function offerLocalFileAction(action) {
+    const chatMessages = document.getElementById('chatMessages');
+    if (!chatMessages) throw new Error('The conversation view is unavailable.');
+    const card = document.createElement('div');
+    card.className = 'message nova-message artifact-message';
+    const heading = document.createElement('div');
+    heading.className = 'artifact-heading';
+    heading.textContent = `${action.type.toUpperCase()}: ${action.name}${action.destinationName ? ' → ' + action.destinationName : ''}`;
+    const status = document.createElement('div');
+    status.className = 'artifact-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    card.appendChild(heading);
+    card.appendChild(status);
+    if (typeof window.showDirectoryPicker !== 'function') {
+        status.textContent = 'This browser cannot grant directory access to AI5. Use a supported desktop browser, or manage files in your device file manager.';
+    } else {
+        status.textContent = action.startIn === 'downloads'
+            ? 'Choose your Downloads folder in the picker. AI5 can only use the folder you choose.'
+            : 'Choose the parent folder containing the item and, for moves, the destination folder.';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'artifact-download-link';
+        button.dataset.fileActionId = String(++nextFileActionId);
+        button.textContent = 'Choose folder and review action';
+        button.addEventListener('click', async () => {
+            button.disabled = true;
+            try {
+                const options = { mode: 'readwrite' };
+                if (action.startIn) options.startIn = action.startIn;
+                const parent = await window.showDirectoryPicker(options);
+                status.textContent = await performLocalFileAction(parent, action, message => window.confirm(message));
+                recordFileActionOutcome(card, status.textContent);
+            } catch (error) {
+                status.textContent = error.name === 'AbortError'
+                    ? 'Folder selection cancelled or access denied; no action was completed.'
+                    : `Action failed: ${error.message || error.name}. No successful action was confirmed.`;
+                console.error('Local file action failed:', error);
+                recordFileActionOutcome(card, status.textContent);
+            } finally {
+                if (!/^(?:File|Folder) ".+" is ready |^(?:Deleted|Moved|Renamed) /.test(status.textContent)) button.disabled = false;
+            }
+        });
+        card.appendChild(button);
+    }
+    chatMessages.appendChild(card);
+    chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
 function recordFileActionOutcome(element, message) {
     if (element.isConnected && typeof conversationHistory !== 'undefined' && Array.isArray(conversationHistory)) {
         conversationHistory.push({ role: 'assistant', speaker: 'Nova', content: message, timestamp: new Date().toISOString() });

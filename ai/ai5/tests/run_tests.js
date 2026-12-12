@@ -1289,11 +1289,12 @@ test('mobile file action buttons forward to the matching original action', () =>
     assert.strictEqual(clicks, 1);
 });
 
-test('named folder chat request opens the action instead of only asking the model', () => {
+test('folder chat asks for the name and offers a permission-based action', () => {
     const flow = read('nova_conversation_flow.js');
     const messages = [], history = [], offered = [];
-    const input = { value: 'create a folder named Projects', style: {} };
-    const sandbox = load(slice(flow, 'function processUserMessage(', 'const SUGGESTION_STOP_WORDS'), {
+    const input = { value: 'make a folder in the downloads directory', style: {} };
+    const fileActions = load(slice(artifactsSrc, 'function validFolderName', 'function recordFileActionOutcome'));
+    const sandbox = load(slice(flow, 'var pendingLocalFileAction', 'const SUGGESTION_STOP_WORDS'), {
         window: { showDirectoryPicker() {} },
         document: { getElementById: () => input },
         console: { log() {}, warn() {}, error() {} },
@@ -1301,17 +1302,122 @@ test('named folder chat request opens the action instead of only asking the mode
         groupChatEnabled: false, conversationHistory: history,
         isModeQuestion: () => false, updateContinuationButtonState() {},
         getExplicitGroupMessageTarget: () => null, getModeChangeAssistant: () => 'nova',
-        handleReminderRequest: () => false, requestedFolderName: () => 'Projects',
+        handleReminderRequest: () => false, parseLocalFileAction: fileActions.parseLocalFileAction, validFolderName: fileActions.validFolderName,
         addMessage: (text, sender) => messages.push({ text, sender }),
-        offerFolderCreation: name => offered.push(name)
+        offerLocalFileAction: action => offered.push(action)
     });
     sandbox.processUserMessage(input.value);
-    assert.deepStrictEqual(offered, ['Projects']);
+    assert.strictEqual(offered.length, 0);
     assert.strictEqual(messages[0].sender, 'user');
-    assert.ok(messages[1].text.includes('choose its parent'));
+    assert.match(messages[1].text, /name the folder/i);
     assert.strictEqual(history.length, 2);
     assert.strictEqual(input.value, '');
+    sandbox.processUserMessage('Projects');
+    assert.strictEqual(offered[0].name, 'Projects');
+    assert.strictEqual(offered[0].startIn, 'downloads');
+    assert.strictEqual(offered[0].type, 'create');
     assert.strictEqual(sandbox.isResponseInFlight, false);
+});
+
+test('file actions distinguish commands from questions and validate names', () => {
+    const actions = load(slice(artifactsSrc, 'function validFolderName', 'function recordFileActionOutcome'));
+    const parse = actions.parseLocalFileAction;
+    assert.strictEqual(parse('How do I make a folder in Downloads?'), null);
+    assert.strictEqual(parse('make a video file about the moon'), null);
+    assert.strictEqual(parse('make a folder in the downloads directory').missing, 'name');
+    assert.strictEqual(parse('make a folder in my Downloads').startIn, 'downloads');
+    assert.strictEqual(parse('create a folder named Projects in Downloads').name, 'Projects');
+    assert.strictEqual(parse('rename file old.txt to new.txt').type, 'rename');
+    assert.strictEqual(parse('move file old.txt to folder Archive').type, 'move');
+    assert.strictEqual(parse('delete folder Archive').type, 'delete');
+    assert.strictEqual(parse('create a folder named ../secrets').type, 'invalid');
+    assert.strictEqual(parse('create a folder named Projects in Documents').type, 'invalid');
+    assert.strictEqual(parse('delete folder Projects and folder Archive').type, 'invalid');
+    assert.strictEqual(parse('organize my files in Downloads').type, 'unsupported');
+});
+
+test('file actions require confirmation and report actual filesystem outcomes', async () => {
+    const actions = load(slice(artifactsSrc, 'function validFolderName', 'function recordFileActionOutcome'));
+    const missing = () => Object.assign(new Error('missing'), { name: 'NotFoundError' });
+    const files = new Map(), directories = new Map();
+    const parent = {
+        name: 'Downloads',
+        async getFileHandle(name, options) {
+            if (directories.has(name)) throw Object.assign(new Error('directory'), { name: 'TypeMismatchError' });
+            if (!files.has(name)) {
+                if (!options?.create) throw missing();
+                files.set(name, { name });
+            }
+            return files.get(name);
+        },
+        async getDirectoryHandle(name, options) {
+            if (files.has(name)) throw Object.assign(new Error('file'), { name: 'TypeMismatchError' });
+            if (!directories.has(name)) {
+                if (!options?.create) throw missing();
+                directories.set(name, { name });
+            }
+            return directories.get(name);
+        },
+        async removeEntry(name, options) {
+            assert.strictEqual(options.recursive, false);
+            if (name === 'Full') throw Object.assign(new Error('not empty'), { name: 'InvalidModificationError' });
+            files.delete(name); directories.delete(name);
+        }
+    };
+    const run = (action, confirmation = true) => actions.performLocalFileAction(parent, action, () => confirmation);
+    assert.match(await run({ type: 'create', kind: 'directory', name: 'Projects' }), /Folder "Projects" is ready/);
+    assert.match(await run({ type: 'create', kind: 'directory', name: 'Projects' }), /already exists/);
+    assert.match(await run({ type: 'create', kind: 'file', name: 'demo.txt' }), /File "demo.txt" is ready/);
+    assert.match(await run({ type: 'delete', kind: 'file', name: 'demo.txt' }, false), /cancelled/);
+    assert.ok(files.has('demo.txt'));
+    assert.match(await run({ type: 'delete', kind: 'file', name: 'demo.txt' }), /Deleted/);
+    directories.set('Full', { name: 'Full' });
+    await assert.rejects(run({ type: 'delete', kind: 'directory', name: 'Full' }), /not empty/);
+    files.set('old.txt', { name: 'old.txt' });
+    await assert.rejects(run({ type: 'rename', kind: 'file', name: 'old.txt', destinationName: 'new.txt' }), /does not support/);
+    let moved = 0;
+    files.get('old.txt').move = async (target, name) => { moved++; assert.strictEqual(target, parent); assert.strictEqual(name, 'new.txt'); };
+    assert.match(await run({ type: 'rename', kind: 'file', name: 'old.txt', destinationName: 'new.txt' }, false), /cancelled/);
+    assert.strictEqual(moved, 0);
+    files.set('new.txt', {});
+    await assert.rejects(run({ type: 'rename', kind: 'file', name: 'old.txt', destinationName: 'new.txt' }), /already exists/);
+    files.delete('new.txt');
+    assert.match(await run({ type: 'rename', kind: 'file', name: 'old.txt', destinationName: 'new.txt' }), /Renamed/);
+    assert.strictEqual(moved, 1);
+});
+
+test('file action picker opens only on user click and reports its actual location', async () => {
+    const cards = [];
+    const chat = { appendChild: card => cards.push(card), scrollHeight: 0 };
+    const createElement = () => ({
+        children: [], dataset: {}, isConnected: true, disabled: false, textContent: '',
+        setAttribute() {}, appendChild(child) { this.children.push(child); },
+        addEventListener(type, fn) { this[type] = fn; }
+    });
+    let options, calls = 0;
+    const parent = {
+        name: 'Selected folder',
+        async getDirectoryHandle(name, settings) {
+            calls++;
+            if (!settings) throw Object.assign(new Error('missing'), { name: 'NotFoundError' });
+            return { name };
+        }
+    };
+    const sandbox = load(slice(artifactsSrc, 'function validFolderName', 'function addArtifactDownload'), {
+        document: { getElementById: () => chat, createElement },
+        window: { showDirectoryPicker: async opts => { options = opts; return parent; }, confirm: () => true },
+        conversationHistory: [], nextFileActionId: 0
+    });
+    sandbox.offerLocalFileAction({ type: 'create', kind: 'directory', name: 'Projects', startIn: 'downloads' });
+    assert.strictEqual(calls, 0);
+    const card = cards[0];
+    assert.match(card.children[1].textContent, /Choose your Downloads/);
+    await card.children[2].click();
+    assert.strictEqual(options.startIn, 'downloads');
+    assert.strictEqual(options.mode, 'readwrite');
+    assert.match(card.children[1].textContent, /ready in "Selected folder"/);
+    assert.match(sandbox.conversationHistory[0].content, /Selected folder/);
+    assert.strictEqual(card.children[2].disabled, true);
 });
 
 test('detectRequestedArtifactFormats recognizes image requests', () => {
@@ -1756,7 +1862,7 @@ test('video generation settings and creation intent are available across AI5 pag
     ['AI_v5_nova.html', 'AI_v5_JARVIS.html', 'AI_v5_JARVIS_CLEAN.html'].forEach(page => {
         const html = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
         assert.ok(html.includes('id="falVideoApiKey"'), page);
-        const artifactScript = html.indexOf('<script src="../scripts/nova_runtime_artifacts.js"></script>');
+        const artifactScript = html.indexOf('<script src="../scripts/nova_runtime_artifacts.js');
         assert.ok(artifactScript >= 0 && artifactScript < html.indexOf('<script src="../scripts/nova_runtime_ai.js'),
             `${page}: artifact generation must load before the AI runtime`);
         const apiStyle = id => html.match(new RegExp(`<input[^>]*id="${id}"[^>]*style="([^"]+)"`))?.[1];
