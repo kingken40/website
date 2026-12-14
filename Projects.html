@@ -319,38 +319,28 @@
                  * @param {string} project The name of the project to get feedback on.
                  */
                 async function submitFeedback(payload) {
-    const attempts = [
-        ['https://formsubmit.co/ajax/805b320faf399a3d82df58510491be73', {
-            name: payload.name || 'Anonymous',
-            email: payload.email,
-            message: payload.message,
-            project: payload.project,
-            _subject: 'Website feedback: ' + payload.project,
-            _replyto: payload.email,
-            _template: 'table',
-            _captcha: 'false'
-        }]
-    ];
-    let lastError = null;
-    for (const [url, body] of attempts) {
-        try {
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                body: JSON.stringify(body)
-            });
-            const data = await response.json().catch(() => ({}));
-            if (response.ok && (data.success === true || String(data.success) === 'true' || data.ok === true)) return true;
-            const errorMessage = typeof data.error === 'string'
-                ? data.error
-                : data.error && data.error.message;
-            lastError = new Error(errorMessage || data.message || ('Request failed (' + response.status + ')'));
-        } catch (error) {
-            lastError = error;
-        }
-    }
-    throw lastError;
-}
+                    const body = new URLSearchParams({
+                        name: payload.name || 'Anonymous',
+                        email: payload.email,
+                        message: payload.message,
+                        project: payload.project,
+                        _subject: 'Website feedback: ' + payload.project,
+                        _replyto: payload.email,
+                        _template: 'table',
+                        _captcha: 'false'
+                    });
+                    const response = await fetch('https://formsubmit.co/ajax/805b320faf399a3d82df58510491be73', {
+                        method: 'POST',
+                        headers: { 'Accept': 'application/json' },
+                        body
+                    });
+                    const data = await response.json().catch(() => ({}));
+                    if (response.ok && (data.success === true || String(data.success) === 'true' || data.ok === true)) return true;
+                    const errorMessage = typeof data.error === 'string'
+                        ? data.error
+                        : data.error && data.error.message;
+                    throw new Error(errorMessage || data.message || ('Request failed (' + response.status + ')'));
+                }
 
 function openFeedback(project) {
                     document.getElementById('feedbackProjectTitle').innerText = `Feedback for "${project}"`;
@@ -379,7 +369,7 @@ function openFeedback(project) {
                             // Fall back to the user's email app so feedback is never lost
                             const subject = encodeURIComponent('Website feedback: ' + project);
                             const body = encodeURIComponent('Name: ' + (name || 'Anonymous') + '\nEmail: ' + email + '\n\n' + message);
-                            document.getElementById('feedbackStatus').innerText = 'Online sending failed. If FormSubmit domain restrictions are enabled, add kenbuilds.vercel.app to the allowed domains. Opening your email app instead...';
+                            document.getElementById('feedbackStatus').innerText = 'Online sending failed' + (error.message ? ': ' + error.message : '') + '. Opening your email app instead...';
                             window.location.href = 'mailto:kenokwun@gmail.com?subject=' + subject + '&body=' + body;
                         }
                     };
