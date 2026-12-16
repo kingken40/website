@@ -1264,6 +1264,28 @@ body {
     margin: 0;
 }
 
+.chat-history-modal-title {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+}
+
+.chat-history-count {
+    min-width: 1.75rem;
+    height: 1.75rem;
+    padding: 0 0.45rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid rgba(0, 170, 255, 0.45);
+    border-radius: 999px;
+    background: rgba(0, 170, 255, 0.16);
+    color: #62c9ff;
+    font-size: 0.78rem;
+    font-weight: 700;
+    line-height: 1;
+}
+
 .modal-close {
     width: 40px;
     height: 40px;

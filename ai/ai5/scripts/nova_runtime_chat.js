@@ -109,8 +109,19 @@ function saveCurrentChat() {
     }
     
     localStorage.setItem('nova_chat_history', JSON.stringify(allChats));
+    updateChatHistoryCount();
     console.log('💾 Chat saved:', currentChatId, '| Messages:', chatHistory.length);
     maybeGenerateChatTitle(chatData);
+}
+
+function updateChatHistoryCount() {
+    const allChats = JSON.parse(localStorage.getItem('nova_chat_history') || '[]');
+    const count = Array.isArray(allChats) ? allChats.length : 0;
+    const badge = document.getElementById('chatHistoryCount');
+    if (badge) {
+        badge.textContent = String(count);
+        badge.setAttribute('aria-label', `${count} saved ${count === 1 ? 'chat' : 'chats'}`);
+    }
 }
 
 // AI-generated chat names: replace the default "<Mode> Chat" name once there is a real exchange to summarize.
@@ -348,6 +359,8 @@ function displayChatHistory() {
     const allChats = JSON.parse(localStorage.getItem('nova_chat_history') || '[]');
     const historyList = document.getElementById('chatHistoryList');
     const emptyState = document.getElementById('chatHistoryEmpty');
+
+    updateChatHistoryCount();
     
     if (!historyList) return;
     
@@ -487,6 +500,8 @@ function setupChatHistoryListeners() {
     if (!currentChatId) {
         currentChatId = generateChatId();
     }
+
+    updateChatHistoryCount();
     
     console.log('✅ Chat history system initialized');
 }
