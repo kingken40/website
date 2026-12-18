@@ -1,0 +1,150 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Synthetic vault UI tests</title>
+<div class="chat-controls"></div>
+<pre id="result">RUNNING</pre>
+<script>
+(() => {
+    const data = Object.create(null);
+    const job = { source: 'fixture', id: '1', title: 'Test role', company: 'Test company', url: 'https://example.invalid/job' };
+    data.nova_auto_apply_search_tracker_v2 = JSON.stringify([{ job, status: 'matched', addedAt: 1 }]);
+    Object.defineProperty(window, 'localStorage', { value: {
+        getItem: key => Object.hasOwn(data, key) ? data[key] : null,
+        setItem: (key, value) => { data[key] = String(value); },
+        removeItem: key => { delete data[key]; }
+    } });
+    window.fetch = () => { throw new Error('Unexpected network request'); };
+    window.confirm = () => true;
+    let unlocked = false;
+    let generation = 0;
+    let pendingUnlock = null;
+    let unsupported = false;
+    let saves = 0;
+    let fileAborts = 0;
+    const revoked = [];
+    window.URL.createObjectURL = () => 'blob:synthetic-vault';
+    window.URL.revokeObjectURL = url => revoked.push(url);
+    window.FileReader = class {
+        readAsArrayBuffer() {}
+        abort() { fileAborts++; this.onabort(); }
+    };
+    const vault = {
+        exists() {
+            if (unsupported) throw new Error('Vault requires Web Crypto, browser storage and Web Locks in a secure context.');
+            return true;
+        },
+        isUnlocked: () => unlocked,
+        lock() { generation++; unlocked = false; },
+        unlock() {
+            const token = generation;
+            return new Promise(resolve => { pendingUnlock = () => { if (token === generation) unlocked = true; resolve(); }; });
+        },
+        getProfile: () => ({ name: 'Synthetic Person', email: 'person@example.invalid', phone: '555', notes: 'Synthetic notes' }),
+        getResume: () => ({ name: 'synthetic.txt', bytes: new Uint8Array([1, 2, 3]) }),
+        async save() { saves++; }
+    };
+    window.NovaApplyVault = { createVault: () => vault, MAX_RESUME: 1048576 };
+    window.fixture = {
+        unlock() { pendingUnlock(); },
+        get unlocked() { return unlocked; },
+        get saves() { return saves; },
+        get fileAborts() { return fileAborts; },
+        get revoked() { return revoked; },
+        set unsupported(value) { unsupported = value; }
+    };
+    document.addEventListener('click', event => {
+        if (event.target.matches('a[download]')) event.preventDefault();
+    });
+})();
+</script>
+<script src="../scripts/nova_auto_apply.js"></script>
+<script>
+(async () => {
+    const assert = (condition, message) => { if (!condition) throw new Error(message); };
+    const click = selector => {
+        const element = document.querySelector(selector);
+        assert(element, 'Missing ' + selector);
+        element.click();
+        return element;
+    };
+    const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+    const openVault = () => click('#aaVaultTabButton');
+    const unlock = async () => {
+        document.querySelector('#aaVaultPassphrase').value = 'synthetic passphrase';
+        click('#aaVaultOpen');
+        fixture.unlock();
+        await tick();
+        assert(fixture.unlocked, 'Vault did not unlock');
+    };
+    const file = () => {
+        const input = document.querySelector('#aaVaultResume');
+        const transfer = new DataTransfer();
+        transfer.items.add(new File(['synthetic'], 'synthetic.txt'));
+        input.files = transfer.files;
+        return input;
+    };
+    try {
+        if (document.readyState === 'loading') await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+        click('#autoApplyBtn');
+        openVault();
+        const password = document.querySelector('#aaVaultPassphrase');
+        password.value = 'synthetic passphrase';
+        click('#aaProfileTabButton');
+        assert(password.value === '' && !password.isConnected, 'Switching tabs retained passphrase input');
+        openVault();
+        assert(document.querySelector('#aaVaultPassphrase').value === '', 'Passphrase returned after tab switch');
+        await unlock();
+        const name = document.querySelector('#aaVaultName');
+        const notes = document.querySelector('#aaVaultNotes');
+        const input = file();
+        assert(name.value === 'Synthetic Person' && input.files.length === 1, 'Synthetic vault fields missing');
+        assert(!name.hasAttribute('value') && notes.textContent === '', 'Profile leaked into default DOM values');
+        click('#aaPrepareTabButton');
+        assert(name.value === '' && notes.value === '' && input.files.length === 0, 'Switch did not clear vault inputs');
+        assert(fixture.unlocked, 'Tab switch should retain unlocked vault for preparation');
+        let select = document.querySelector('#aaPrepareJob');
+        select.selectedIndex = 1;
+        select.dispatchEvent(new Event('change'));
+        click('#aaUseVault');
+        const draft = document.querySelector('[data-draft="name"]');
+        assert(draft.value === 'Synthetic Person' && !draft.hasAttribute('value'), 'Profile was not copied safely');
+        openVault();
+        assert(draft.value === '' && !draft.isConnected, 'Draft DOM was not cleared on tab switch');
+        click('#aaVaultDownload');
+        click('#aaVaultLock');
+        assert(!fixture.unlocked && fixture.revoked.includes('blob:synthetic-vault'), 'Lock did not revoke resume URL');
+        click('#aaPrepareTabButton');
+        select = document.querySelector('#aaPrepareJob');
+        select.selectedIndex = 1;
+        select.dispatchEvent(new Event('change'));
+        assert(document.querySelector('[data-draft="name"]').value === '', 'Lock retained temporary draft');
+        assert(Array.from(document.querySelectorAll('#aaPrepareTab button[disabled]')).some(button =>
+            button.textContent.includes('unavailable')), 'Submission should be unavailable');
+        openVault();
+        await unlock();
+        const fileInput = file();
+        const profileInput = document.querySelector('#aaVaultName');
+        click('#aaVaultSave');
+        click('#aaProfileTabButton');
+        await tick();
+        assert(!fixture.unlocked && fixture.fileAborts === 1 && fixture.saves === 0, 'Pending file read was not cancelled');
+        assert(fileInput.files.length === 0 && profileInput.value === '', 'Pending save retained inputs');
+        openVault();
+        const pendingPassword = document.querySelector('#aaVaultPassphrase');
+        pendingPassword.value = 'synthetic passphrase';
+        click('#aaVaultOpen');
+        click('#closeAutoApply');
+        fixture.unlock();
+        await tick();
+        assert(!fixture.unlocked && pendingPassword.value === '', 'Close allowed pending unlock or retained passphrase');
+        assert(!document.querySelector('#aaVaultTab input') && !document.querySelector('#aaPrepareTab input'), 'Close retained sensitive DOM');
+        click('#autoApplyBtn');
+        fixture.unsupported = true;
+        openVault();
+        assert(document.querySelector('#aaVaultTab').textContent.includes('Web Locks'), 'Unsupported-browser message missing');
+        document.querySelector('#result').textContent = 'VAULT UI PASS';
+    } catch (error) {
+        document.querySelector('#result').textContent = 'VAULT UI FAIL: ' + error.message;
+    }
+})();
+</script>

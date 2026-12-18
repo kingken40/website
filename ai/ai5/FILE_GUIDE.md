@@ -77,12 +77,25 @@ This folder contains the N.O.V.A / JARVIS voice assistant project. It is split i
 
 ## `scripts/nova_passive_income.js` and `scripts/nova_secret_unlock.js`
 
-- In the JARVIS page, click the desktop arc reactor or mobile avatar three times within 1.5 seconds, then enter `earn` in the unlock dialog to show or hide Passive Income. Enter `apply` in the same dialog to toggle Auto-Apply.
+- In the JARVIS page, click the desktop arc reactor or mobile avatar three times within 1.5 seconds, then enter `earn` in the unlock dialog to show or hide Passive Income.
 - Income sources, manually recorded transactions, payout information, and unlock state are saved in the browser's local storage. Recording a payout does not transfer money.
 - The dashboard checks `/api/passive-income/sync` on opening and every 15 minutes while unpaused. No connector is included yet; enter confirmed earnings and expenses manually. Spending, account access, and contracts require approval.
 - Growth work is explicitly started with a public project or audience focus. While the unlocked AI5 tab stays open, it asks the configured AI provider for at most one original downloadable draft per 24 hours, with a 30-draft cap; delete drafts and restart when the cap is reached. The focus and previous draft titles are sent to that provider and requests may incur charges. It requires Web Locks to prevent concurrent tabs from duplicating work; failures are displayed and the next automatic attempt is after 24 hours. Stopping, pausing, changing the focus, or hiding the feature prevents an in-flight draft from being saved.
 - The dashboard separates confirmed revenue, unverified opportunity ideas, draft counts/word counts, and completed draft actions. Drafts are stored in browser local storage, not published or assigned an invented monetary value. This browser worker does not run with the page closed, access project folders, perform live research, publish listings, connect a store, or earn money.
 - Run `node tests\passive_income.test.js` from the `ai5` directory for the logic tests.
+
+## `scripts/nova_auto_apply.js`
+
+- In the JARVIS page, Auto Apply is the left-most desktop and mobile call-control button. It searches public Remotive or Arbeitnow listings, applies optional text filters and stores matching listing links in browser local storage.
+- No applications are submitted or employer forms filled. Per-job preparation fields are temporary page-memory only and cleared on closing Auto Apply or leaving/reloading the page; they are not encrypted and other page scripts may access them. Upload your resume yourself. Earlier profile and history data may still contain private information unencrypted in insecure local storage; it remains unchanged until deliberately deleted using the separate controls. Search data is stored separately. Data removed by an earlier version cannot be restored by this change. Verify listings and apply manually. A user-reported applied status is not independently verified.
+- The optional encrypted vault stores a user-confirmed reusable profile and one resume up to 1 MiB. A long unique passphrase derives a non-exportable AES-GCM key using PBKDF2-SHA-256 with 600,000 iterations and a random salt; each save uses a fresh random IV. The passphrase is not stored. Web Crypto, Web Locks and browser storage must be available; stale cross-tab writes fail. A lost passphrase is unrecoverable, browser data can be cleared, and a downloaded resume is plaintext. This is local-only encryption, not server authentication or cross-device security; page scripts, extensions, malware or someone with device access while unlocked can access data. No vault data is sent to providers.
+- Automated execution is blocked: Greenhouse requires the employer's Job Board API key and a secure authenticated server-side proxy, while Lever restricts origins and does not expose all custom questions. A viable integration also needs explicit per-job approval, safe credential/data handling, duplicate and uncertain-retry protection, and verified receipts. None is configured.
+- Remotive receives the first title term; AI5 fetches Arbeitnow's public feed and filters it locally. Saved filters and matches use browser local storage (not secure storage or shared across devices). Searches are manual and tab-bound; there is no scheduler or background worker. LinkedIn, Indeed and Handshake are not integrated.
+
+## `scripts/nova_apply_vault.js`
+
+- Implements the separate local encrypted vault; it never migrates or modifies search or legacy keys. Locking clears temporary drafts; tab changes during pending vault operations lock the vault and may require checking whether a save completed. Browser memory cannot be guaranteed to be securely erased. `tests/apply_vault.test.js` uses synthetic data and mocked storage/locks; `tests/apply_vault_ui.test.js` runs the synthetic UI fixture in an isolated Chromium profile without application network calls.
+- Run `node tests\auto_apply.test.js` from the `ai5` directory for logic tests.
 
 ### Digital Product Shop demo
 

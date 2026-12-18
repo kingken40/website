@@ -11,6 +11,8 @@
 - If web search is unavailable, general factual questions can use retrieved encyclopedia pages; current or explicit web searches still require web search. If source pages cannot be retrieved, AI5 reports the failure instead of inventing citations.
 - **Auto Mode:** With screen sharing on, the assistant speaks up when it spots something useful.
 - **Auto-Pilot:** N.O.V.A and A.V.O.N. take turns continuing the chat.
+- **Auto Apply:** Search and save job matches, then prepare separate temporary notes and contact details for each job. The optional encrypted local vault can save a reusable profile and one resume up to 1 MiB, and download the resume locally. Use a long unique passphrase: loss is unrecoverable. Browser storage can be lost; downloaded files and temporary drafts are not encrypted. While unlocked, other page scripts or malware can access data. The vault needs Web Crypto, Web Locks and browser storage in a secure context; it is not cross-device. Apply and upload your resume yourself; AI5 cannot submit or verify applications. Earlier profiles and history may still contain private data in insecure browser storage; separate deletion controls are available.
+- Locking the vault or closing Auto Apply clears temporary drafts. Switching tabs during a vault operation locks it; reopen the vault to check whether a save completed.
 - **Play / Pause / Stop:** Control spoken replies. These are on mobile and desktop.
 - **Response Speed:** Choose Normal, Shorter Responses, or Even Shorter Responses.
 - **Ready-to-use personality:** Choose a speaking style, including Sly.
