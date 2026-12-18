@@ -7,18 +7,6 @@ const escapeHtml = (text) => {
     return div.innerHTML;
 };
 
-const isValidImageUrl = (url) => {
-    try {
-        const urlObj = new URL(url);
-        return urlObj.protocol === 'https:' && 
-               /\.(jpg|jpeg|png|gif|webp|svg)$/i.test(urlObj.pathname) &&
-               urlObj.hostname !== 'localhost' && 
-               !urlObj.hostname.match(/^(10|172\.16|192\.168)\./);
-    } catch { 
-        return false; 
-    }
-};
-
 const sanitizeResponse = (text) => {
     // First escape all HTML to prevent XSS
     const escaped = escapeHtml(text);
@@ -32,7 +20,7 @@ const sanitizeResponse = (text) => {
 };
 
 const handleMessage = async () => {
-const input = document.querySelector("input"),
+const input = document.getElementById("message-input"),
   chatContainer = document.getElementById("chat-container"),
   message = input.value.trim();
 
@@ -51,44 +39,67 @@ input.value = "";
 updateCharCount();
 
 try {
-const { reply, imageUrl } = await fetch(
-    "https://backend.fesinstitute.com/api/public/chat",
-    {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, uid: "ULeh2kO9bHWVDunMs0hUw1Zl1rR2" }),
-    }
-).then((r) => r.json());
+const apiKey = sessionStorage.getItem("ai1_openai_api_key");
+if (!apiKey) {
+    throw new Error("Save your personal OpenAI API key above before sending a message.");
+}
 
-// Sanitize server response to prevent XSS
-const formattedText = sanitizeResponse(reply || "");
+const response = await fetch("https://api.openai.com/v1/chat/completions", {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${apiKey}`
+    },
+    body: JSON.stringify({
+        model: "gpt-4o-mini",
+        messages: [{ role: "user", content: message }],
+        max_tokens: 500
+    })
+});
+
+if (!response.ok) {
+    const messages = {
+        400: "OpenAI could not accept this request. Check your message and API settings.",
+        401: "OpenAI did not accept this key. Check it and save it again.",
+        403: "This key does not have access to the requested model or service.",
+        429: "OpenAI rate limit or quota reached. Check your account and try again later."
+    };
+    throw new Error(messages[response.status] || `OpenAI request failed (HTTP ${response.status}).`);
+}
+
+const data = await response.json();
+const reply = data.choices && data.choices[0] && data.choices[0].message
+    ? data.choices[0].message.content
+    : "";
+if (typeof reply !== "string" || !reply.trim()) {
+    throw new Error("OpenAI returned an empty response. Please try again.");
+}
+
+// Sanitize the AI response to prevent XSS
+const formattedText = sanitizeResponse(reply);
 
 // Create AI message element
 const aiMessageDiv = document.createElement('div');
 aiMessageDiv.className = 'ai-message';
 
-// Validate image URL before insertion
-const safeImageUrl = imageUrl && isValidImageUrl(imageUrl) ? imageUrl : null;
-
-aiMessageDiv.innerHTML = formattedText + 
-    (safeImageUrl ? `<img src="${safeImageUrl}" alt="AI response image">` : "");
+aiMessageDiv.innerHTML = formattedText;
 
 chatContainer.appendChild(aiMessageDiv);
 
 // Auto scroll to bottom
 chatContainer.scrollTop = chatContainer.scrollHeight;
 
-} catch {
+} catch (error) {
 const errorDiv = document.createElement('div');
 errorDiv.className = 'ai-message';
-errorDiv.textContent = "Something went wrong! Please try again.";
+errorDiv.textContent = error.message || "Unable to reach OpenAI. Please try again.";
 chatContainer.appendChild(errorDiv);
 }
 };
 
 // Character Counter Functionality
 const updateCharCount = () => {
-    const input = document.querySelector("input");
+    const input = document.getElementById("message-input");
     const charCount = document.getElementById("char-count");
     const currentLength = input.value.length;
     
@@ -105,9 +116,9 @@ const updateCharCount = () => {
 };
 
 // Event Listeners  
-document.querySelector("button:not(.back-button)").onclick = handleMessage;
+document.getElementById("send-btn").onclick = handleMessage;
 
-document.querySelector("input").addEventListener("keypress", (e) => {
+document.getElementById("message-input").addEventListener("keypress", (e) => {
     if (e.key === "Enter") {
         e.preventDefault();
         handleMessage();
@@ -115,7 +126,26 @@ document.querySelector("input").addEventListener("keypress", (e) => {
 });
 
 // Add character counter event listener
-document.querySelector("input").addEventListener("input", updateCharCount);
+document.getElementById("message-input").addEventListener("input", updateCharCount);
+
+const apiKeyInput = document.getElementById("openai-api-key");
+const apiKeyStatus = document.getElementById("api-key-status");
+const savedApiKey = sessionStorage.getItem("ai1_openai_api_key");
+if (savedApiKey) {
+    apiKeyInput.value = savedApiKey;
+    apiKeyStatus.textContent = "A key is saved for this browser session.";
+}
+
+document.getElementById("save-api-key").addEventListener("click", () => {
+    const key = apiKeyInput.value.trim();
+    if (key) {
+        sessionStorage.setItem("ai1_openai_api_key", key);
+        apiKeyStatus.textContent = "Key saved for this browser session.";
+    } else {
+        sessionStorage.removeItem("ai1_openai_api_key");
+        apiKeyStatus.textContent = "Saved key removed.";
+    }
+});
 
 // Initialize character counter and AI greeting on page load
 document.addEventListener("DOMContentLoaded", () => {

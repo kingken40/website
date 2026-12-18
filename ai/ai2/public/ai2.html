@@ -1,55 +1,168 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Enhanced AI Chat Bot</title>
-    <link rel="stylesheet" href="../styles/styles_ai2.css">
-</head>
-<body>
-    <h1>🤖 AI Chatbot</h1>
-    
-    <div class="chat-controls">
-        <button type="button" onclick="window.location.href='../../../Games.html'" class="control-btn">⬅ Back</button>
-        <button type="button" onclick="startNewChat()" class="control-btn">🆕 New Chat</button>
-        <button type="button" onclick="exportChat()" class="control-btn">💾 Export Chat</button>
-        <button type="button" onclick="toggleHistory()" class="control-btn">📋 Chat History</button>
-        <button type="button" onclick="clearChat()" class="control-btn">🗑️ Clear History</button>
-        <button type="button" onclick="toggleTheme()" class="control-btn">🎨 Theme</button>
-    </div>
-    
-    <!-- Initial messages -->
-    <div class="message bot-message">
-        <strong>Hello! 👋</strong><br>
-        I'm N.O.V.A, an AI assistant. I can help you with questions, provide information, and have engaging conversations.<br>
-        What would you like to talk about today?
-    </div>
-    
-    <div class="input-container">
-        <textarea class="chat-input" placeholder="Ask me anything..." maxlength="500" rows="3"></textarea>
-        <span id="charCounter" class="char-counter">💬</span>
-        <button class="send-btn" type="button"><span>.</span></button>
-    </div>
+    <head>
+        <meta charset="UTF-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <title>Enhanced AI Chat Bot</title>
+        <link rel="stylesheet" href="../styles/styles_ai2.css">
+        <style>
+        #send-btn::after { content: "\2191"; }
+    </style>
+    </head>
+    <body>
+        <h1>🤖 AI Chatbot</h1>
 
-    <!-- Chat History Panel -->
-    <div id="historyModal" class="history-modal">
-        <div class="history-content">
-            <div class="history-header">
-                <h2>📋 Chat History</h2>
-                <button class="history-close" onclick="toggleHistory()">✕</button>
-            </div>
-            <div class="history-body">
-                <div id="historyList" class="history-list">
-                    <!-- Chat sessions will be dynamically populated here -->
+        <section id="personal-key-settings"
+            aria-labelledby="personal-key-heading"
+            style="max-width: 860px; margin: 0 auto 16px; padding: 14px; border: 1px solid rgba(255,255,255,.25); border-radius: 10px;">
+            <h2 id="personal-key-heading"
+                style="margin: 0 0 10px; font-size: 1.1rem;">Personal OpenAI key
+                (optional)</h2>
+            <form id="personal-key-form">
+                <label for="personal-openai-key"
+                    style="display: block; margin-bottom: 6px;">OpenAI API
+                    key</label>
+                <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+                    <input id="personal-openai-key" type="password"
+                        autocomplete="new-password"
+                        placeholder="Paste your personal API key"
+                        style="flex: 1 1 240px; min-width: 0; padding: 10px;">
+                    <button class="control-btn" type="submit">Save key</button>
+                </div>
+                <p id="personal-key-status" role="status" aria-live="polite"
+                    style="margin: 8px 0 0;"></p>
+            </form>
+            <small>When saved, chat requests go from this browser directly to <a
+                    href="https://platform.openai.com/api-keys" target="_blank"
+                    rel="noopener noreferrer">OpenAI</a>. Use only your personal
+                key. It is kept for this browser session.</small>
+        </section>
+
+        <div class="chat-controls">
+            <button type="button"
+                onclick="window.location.href='../../../Projects.html'"
+                class="control-btn">⬅ Back</button>
+            <button type="button" onclick="startNewChat()"
+                class="control-btn">🆕 New Chat</button>
+            <button type="button" onclick="exportChat()" class="control-btn">💾
+                Export Chat</button>
+            <button type="button" onclick="toggleHistory()"
+                class="control-btn">📋 Chat History</button>
+            <button type="button" onclick="clearChat()" class="control-btn">🗑️
+                Clear History</button>
+            <button type="button" onclick="toggleTheme()" class="control-btn">🎨
+                Theme</button>
+        </div>
+
+        <!-- Initial messages -->
+        <div class="message bot-message">
+            <strong>Hello! 👋</strong><br>
+            I'm N.O.V.A, an AI assistant. I can help you with questions, provide
+            information, and have engaging conversations.<br>
+            What would you like to talk about today?
+        </div>
+
+        <div class="input-container">
+            <textarea class="chat-input" placeholder="Ask me anything..."
+                maxlength="500" rows="3"></textarea>
+            <span id="charCounter" class="char-counter">💬</span>
+            <button id="send-btn" class="send-btn" type="button"
+                aria-label="Send message" title="Send message"></button>
+        </div>
+
+        <!-- Chat History Panel -->
+        <div id="historyModal" class="history-modal">
+            <div class="history-content">
+                <div class="history-header">
+                    <h2>📋 Chat History</h2>
+                    <button class="history-close"
+                        onclick="toggleHistory()">✕</button>
+                </div>
+                <div class="history-body">
+                    <div id="historyList" class="history-list">
+                        <!-- Chat sessions will be dynamically populated here -->
+                    </div>
+                </div>
+                <div class="history-footer">
+                    <button onclick="clearAllHistory()"
+                        class="history-btn danger">🗑️ Delete All
+                        History</button>
+                    <button onclick="exportAllHistory()" class="history-btn">💾
+                        Export All</button>
                 </div>
             </div>
-            <div class="history-footer">
-                <button onclick="clearAllHistory()" class="history-btn danger">🗑️ Delete All History</button>
-                <button onclick="exportAllHistory()" class="history-btn">💾 Export All</button>
-            </div>
         </div>
-    </div>
 
-    <script src="../scripts/ai2.js"></script>
-</body>
+        <script>
+        (() => {
+            const storageKey = "ai2_openai_api_key";
+            const endpoint = "https://backend.fesinstitute.com/api/public/chat";
+            const originalFetch = window.fetch.bind(window);
+            const form = document.getElementById("personal-key-form");
+            const keyInput = document.getElementById("personal-openai-key");
+            const status = document.getElementById("personal-key-status");
+            const savedKey = sessionStorage.getItem(storageKey);
+
+            if (savedKey) {
+                keyInput.value = savedKey;
+                status.textContent = "A key is saved for this browser session.";
+            }
+
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                const key = keyInput.value.trim();
+                if (key) {
+                    sessionStorage.setItem(storageKey, key);
+                    status.textContent = "Key saved for this browser session.";
+                } else {
+                    sessionStorage.removeItem(storageKey);
+                    status.textContent = "Saved key removed. Chat will use the usual service.";
+                }
+            });
+
+            window.fetch = async (input, init) => {
+                const requestUrl = typeof input === "string" || input instanceof URL ? input.toString() : input.url;
+                const key = sessionStorage.getItem(storageKey);
+                if (!key || new URL(requestUrl, window.location.href).href !== endpoint) {
+                    return originalFetch(input, init);
+                }
+
+                let payload;
+                try {
+                    payload = JSON.parse(init && init.body ? init.body : "{}");
+                } catch {
+                    return originalFetch(input, init);
+                }
+
+                const response = await originalFetch("https://api.openai.com/v1/chat/completions", {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${key}`
+                    },
+                    body: JSON.stringify({
+                        model: "gpt-4o-mini",
+                        messages: [{ role: "user", content: payload.message || "" }],
+                        max_tokens: 700
+                    }),
+                    signal: init && init.signal
+                });
+
+                if (!response.ok) {
+                    return response;
+                }
+
+                const data = await response.json();
+                const reply = data.choices && data.choices[0] && data.choices[0].message
+                    ? data.choices[0].message.content
+                    : "";
+                return new Response(JSON.stringify({ reply, imageUrl: null }), {
+                    status: 200,
+                    headers: { "Content-Type": "application/json" }
+                });
+            };
+        })();
+    </script>
+        <script src="../scripts/ai2.js"></script>
+    </body>
 </html>

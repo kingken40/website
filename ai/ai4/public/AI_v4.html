@@ -5,6 +5,30 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Professor v4 - Advanced Teaching Assistant (Groq-Powered)</title>
     <link rel="stylesheet" href="../styles/ai_v4_styles.css">
+    <style>
+        #homepage-api-settings input {
+            background: rgba(15, 35, 70, .92) !important;
+            border: 2px solid rgba(255, 215, 0, .8) !important;
+            color: #fff;
+        }
+        #homepage-api-settings input::placeholder {
+            color: #fff;
+            opacity: 1;
+        }
+        #homepage-api-settings input:focus-visible {
+            outline: 3px solid #fff;
+            outline-offset: 2px;
+            border-color: #FFD700 !important;
+        }
+        @media (max-width: 480px) {
+            .input-container { padding: 10px 12px; }
+            .input-wrapper { width: 100%; min-width: 0; gap: 8px; }
+            #messageInput { flex: 1 1 0; width: 0; min-width: 0; padding: 12px; }
+            .input-wrapper .upload-btn { flex: 0 0 42px; width: 42px; height: 44px; padding: 0; }
+            .input-wrapper .upload-label { display: none; }
+            .input-wrapper .send-btn { flex: 0 0 44px; width: 44px; height: 44px; }
+        }
+    </style>
     
     <!-- Mermaid.js for diagram generation -->
     <script src="https://cdn.jsdelivr.net/npm/mermaid@10.6.1/dist/mermaid.min.js"></script>
@@ -24,6 +48,27 @@
     <div style="text-align: center; margin: 10px 0;">
         <a href="../../../Projects.html" class="control-btn" style="display: inline-block; text-decoration: none; padding: 10px 20px;">⬅️ Back to Projects</a>
     </div>
+
+    <section id="homepage-api-settings" aria-labelledby="homepage-api-heading" style="max-width: 900px; margin: 16px auto; padding: 18px; border: 1px solid rgba(255,215,0,.35); border-radius: 12px; background: rgba(255,255,255,.1); color: rgba(255,255,255,.95);">
+        <h2 id="homepage-api-heading" style="margin: 0 0 14px; color: #FFD700; font-size: 1.2rem;">API keys</h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px;">
+            <div>
+                <label for="homepageGroqApiKeyInput" style="display: block; margin-bottom: 6px; font-weight: 600;">Groq API key</label>
+                <input type="password" id="homepageGroqApiKeyInput" autocomplete="new-password" placeholder="Enter your personal Groq key" style="box-sizing: border-box; width: 100%; padding: 10px; background: rgba(0,120,212,.1); border: 1px solid rgba(0,120,212,.4); border-radius: 5px; color: #fff;">
+                <small>Get a key at <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer" style="color: #FFD700;">console.groq.com/keys</a>.</small>
+            </div>
+            <div>
+                <label for="homepageOpenaiApiKeyInput" style="display: block; margin-bottom: 6px; font-weight: 600;">OpenAI API key (optional, for image analysis)</label>
+                <input type="password" id="homepageOpenaiApiKeyInput" autocomplete="new-password" placeholder="Enter your personal OpenAI key" style="box-sizing: border-box; width: 100%; padding: 10px; background: rgba(0,120,212,.1); border: 1px solid rgba(0,120,212,.4); border-radius: 5px; color: #fff;">
+                <small>Get a key at <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer" style="color: #FFD700;">platform.openai.com/api-keys</a>.</small>
+            </div>
+        </div>
+        <div style="margin-top: 14px;">
+            <button id="saveHomepageApiKeys" type="button" class="control-btn" onclick="saveHomepageApiKeys()">💾 Save API keys</button>
+            <span id="homepageApiKeysStatus" role="status" aria-live="polite" style="margin-left: 10px;"></span>
+        </div>
+        <small style="display: block; margin-top: 10px;">Keys are sent from your browser to their providers. Use only your personal keys; they are stored using this page's existing settings.</small>
+    </section>
     
     <!-- AI Personality Selector -->
     <div class="personality-container">
@@ -253,8 +298,8 @@
     <div class="input-container">
         <div class="input-wrapper">
             <textarea id="messageInput" placeholder="Ask the AI Professor anything..." rows="1"></textarea>
-            <button class="upload-btn" id="uploadBtn" onclick="showFileUploadMenu(event)">📎 Upload File</button>
-            <button class="send-btn" id="sendBtn" onclick="sendMessage()">▶</button>
+            <button class="upload-btn" id="uploadBtn" aria-label="Upload file" title="Upload file" onclick="showFileUploadMenu(event)">📎 <span class="upload-label">Upload File</span></button>
+            <button class="send-btn" id="sendBtn" aria-label="Send message" title="Send message" onclick="sendMessage()">▶</button>
         </div>
     </div>
     
@@ -270,5 +315,26 @@
     <input type="file" id="fileInput" style="display: none;" accept=".pdf,.doc,.docx,.txt,.csv,.pptx,.jpg,.jpeg,.png,.gif,.bmp,.webp">
 
     <script src="../scripts/ai_v4_main.js?v=2.4"></script>
+    <script>
+        (() => {
+            const groqInput = document.getElementById("homepageGroqApiKeyInput");
+            const openaiInput = document.getElementById("homepageOpenaiApiKeyInput");
+            const status = document.getElementById("homepageApiKeysStatus");
+            const groqKey = localStorage.getItem("groq_api_key");
+            const openaiKey = localStorage.getItem("openai_api_key");
+
+            if (groqKey && groqKey !== "YOUR_GROQ_API_KEY_HERE") groqInput.value = groqKey;
+            if (openaiKey && openaiKey !== "YOUR_OPENAI_API_KEY_HERE") openaiInput.value = openaiKey;
+
+            window.saveHomepageApiKeys = () => {
+                document.getElementById("groqApiKeyInput").value = groqInput.value.trim();
+                document.getElementById("openaiApiKeyInput").value = openaiInput.value.trim();
+                window.saveApiKeys();
+                if (groqInput.value.trim() || openaiInput.value.trim()) {
+                    status.textContent = "Saved.";
+                }
+            };
+        })();
+    </script>
 </body>
 </html>

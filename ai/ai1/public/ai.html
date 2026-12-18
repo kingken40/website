@@ -5,19 +5,86 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Chat Bot v1</title>
     <link rel="stylesheet" href="../styles/styles_ai.css">
+    <style>
+        #openai-api-key {
+            position: static;
+            left: auto;
+            bottom: auto;
+            transform: none;
+            width: auto;
+            max-width: none;
+            height: auto;
+            padding: 9px;
+            border: 1px solid #aeb8c7;
+            border-radius: 6px;
+            background: #fff;
+            font-size: 16px;
+            box-shadow: none;
+        }
+        #api-key-status { max-width: none; padding: 0; border-radius: 0; }
+        #save-api-key {
+            position: static;
+            right: auto;
+            bottom: auto;
+            width: auto;
+            height: auto;
+            padding: 9px 14px;
+            border: 0;
+            border-radius: 6px;
+            background: #1d4ed8;
+            color: #fff;
+            font-size: 15px;
+        }
+        #save-api-key:hover { background: #1e40af; }
+        #save-api-key:focus-visible,
+        #openai-api-key:focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+        @media (max-width: 480px) {
+            body button.back-button {
+                position: static !important;
+                top: auto !important;
+                left: auto !important;
+                right: auto !important;
+                bottom: auto !important;
+                transform: none !important;
+                display: inline-block;
+                margin: 12px 0 0 12px;
+                z-index: auto;
+            }
+            h1 { margin: 20px 12px 28px; font-size: 34px; }
+            #message-input {
+                box-sizing: border-box;
+                left: 12px;
+                right: auto;
+                width: calc(100% - 24px);
+                transform: none;
+            }
+            #send-btn { right: 16px; }
+            .char-counter { right: 16px; }
+        }
+    </style>
 </head>
 <body>
     <button class="back-button" onclick="window.location.href='/Projects.html'">← Back</button>
     <h1>AI Chatbot</h1>
+    <section aria-labelledby="api-key-heading" style="max-width: 720px; margin: 0 auto 16px; padding: 14px; border: 1px solid #d5dbe5; border-radius: 8px; background: rgba(255,255,255,.92); color: #222;">
+        <h2 id="api-key-heading" style="margin: 0 0 10px; font-size: 1.1rem;">Personal OpenAI key</h2>
+        <label for="openai-api-key" style="display: block; margin-bottom: 6px;">OpenAI API key</label>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+            <input id="openai-api-key" type="password" autocomplete="new-password" placeholder="Paste your personal API key" style="flex: 1 1 240px; min-width: 0; padding: 9px;">
+            <button id="save-api-key" type="button">Save key</button>
+        </div>
+        <p id="api-key-status" role="status" aria-live="polite" style="margin: 8px 0 0;"></p>
+        <small>Sent from your browser directly to <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI</a>. Use only your personal key; it stays in this browser session.</small>
+    </section>
     <div id="chat-container">
         <!-- AI greeting will be added here by JavaScript -->
     </div>
     <!-- Textbox -->
-    <input type="text" placeholder="Type your message here..." maxlength="50" autocomplete="off" spellcheck="true" title="Enter your message" />
+    <input id="message-input" type="text" placeholder="Type your message here..." maxlength="50" autocomplete="off" spellcheck="true" title="Enter your message" />
     <div class="char-counter">
         <span id="char-count">0</span>/50
     </div>
-    <button>↑</button>
+    <button id="send-btn" type="button" aria-label="Send message" title="Send message">↑</button>
 
     <script src="../scripts/ai.js"></script>
 </body>

@@ -5,6 +5,51 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Enhanced AI Chatbot</title>
     <link rel="stylesheet" href="../styles/ai_v3_styles.css">
+    <style>
+        .message.user-message:not(.error-message) {
+            background: linear-gradient(135deg, #4f46e5, #7c3aed);
+            color: #fff;
+        }
+        .message.bot-message:not(.error-message) {
+            background: #ede9fe;
+            color: #28233a;
+        }
+        body.dark .message.user-message:not(.error-message) {
+            background: linear-gradient(135deg, #4338ca, #6d28d9);
+            color: #fff;
+        }
+        body.dark .message.bot-message:not(.error-message) {
+            background: #2b2540;
+            color: #f0ecff;
+            border-color: rgba(196, 181, 253, .25);
+        }
+        .error-message,
+        .message.error-message,
+        body.dark .message.error-message { color: #1a0000; }
+        #ai3-key-settings {
+            max-width: 900px;
+            margin: 14px auto;
+            padding: 14px;
+            border: 1px solid rgba(100, 120, 160, .3);
+            border-radius: 10px;
+            background: rgba(255, 255, 255, .86);
+            color: #222;
+        }
+        #ai3-key-settings label { display: block; margin-bottom: 6px; font-weight: 600; }
+        #ai3-key-settings input { box-sizing: border-box; flex: 1 1 240px; min-width: 0; padding: 10px; }
+        #ai3-key-settings .key-row { display: flex; flex-wrap: wrap; gap: 8px; }
+        #ai3-key-settings small { display: block; margin-top: 8px; }
+        body.dark #ai3-key-settings { background: rgba(20, 26, 33, .95); color: #e6eef6; border-color: rgba(196, 181, 253, .25); }
+        body.dark #ai3-key-settings input { background: #141a21; color: #e6eef6; border: 1px solid rgba(196, 181, 253, .35); }
+        @media (max-width: 480px) {
+            .input-container { left: 8px; right: 8px; gap: 0; }
+            .input-wrapper { width: 100%; min-width: 0; gap: 6px; }
+            .input-wrapper textarea.chat-input { flex: 1 1 0; width: 0; min-width: 0; padding: 12px 10px; }
+            .input-wrapper .upload-btn { flex: 0 0 42px; width: 42px; margin-right: 0; padding: 0; font-size: 19px; }
+            .input-wrapper .send-btn { flex: 0 0 46px; width: 46px; height: 46px; }
+            .input-wrapper .upload-label { display: none; }
+        }
+    </style>
     
     <!-- File processing libraries -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/pdf.min.js"></script>
@@ -16,6 +61,19 @@
     <a href="../../../Projects.html" style="position: absolute; top: 20px; left: 20px; padding: 10px 20px; background-color: #0078d4; color: white; text-decoration: none; border-radius: 5px; font-weight: bold;">← Back to Projects</a>
     
     <h1>🤖 Enhanced AI Chatbot!</h1>
+
+    <section id="ai3-key-settings" aria-labelledby="ai3-key-heading">
+        <h2 id="ai3-key-heading" style="margin: 0 0 10px; font-size: 1.1rem;">Personal OpenAI key (optional)</h2>
+        <form id="ai3-key-form">
+            <label for="ai3-openai-key">OpenAI API key</label>
+            <div class="key-row">
+                <input id="ai3-openai-key" type="password" autocomplete="new-password" placeholder="Paste your personal API key">
+                <button class="control-btn" type="submit">Save key</button>
+            </div>
+            <p id="ai3-key-status" role="status" aria-live="polite" style="margin: 8px 0 0;"></p>
+        </form>
+        <small>When saved, chat requests are sent directly from this browser to <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI</a>. Use only your personal key. It is kept for this browser session.</small>
+    </section>
 
     <div class="chat-controls">
         <button class="control-btn new-chat-btn" onclick="startNewChat()">✨ New Chat</button>
@@ -69,8 +127,8 @@
     <div class="input-container">
         <div class="input-wrapper">
             <textarea class="chat-input" placeholder="Type your message here..." rows="1"></textarea>
-            <button class="upload-btn" id="uploadBtn" onclick="showFileUploadMenu(event)">📎 Upload File</button>
-            <button class="send-btn" type="button">↑</button>
+            <button class="upload-btn" id="uploadBtn" aria-label="Upload file" title="Upload file" onclick="showFileUploadMenu(event)">📎 <span class="upload-label">Upload File</span></button>
+            <button class="send-btn" type="button" aria-label="Send message" title="Send message">↑</button>
         </div>
     </div>
     
@@ -122,6 +180,82 @@
         // (the Vercel serverless function at api/chat.py).
         // For local Flask development, uncomment the line below:
         // window.AI3_BACKEND_URL = 'http://127.0.0.1:5001/api/chat';
+
+        (() => {
+            const storageKey = "ai3_openai_api_key";
+            const keyInput = document.getElementById("ai3-openai-key");
+            const status = document.getElementById("ai3-key-status");
+            const form = document.getElementById("ai3-key-form");
+            const savedKey = sessionStorage.getItem(storageKey);
+
+            if (savedKey) {
+                window.OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
+                window.OPENAI_API_KEY = savedKey;
+                keyInput.value = savedKey;
+                status.textContent = "A key is saved for this browser session.";
+            }
+
+            form.addEventListener("submit", (event) => {
+                event.preventDefault();
+                const key = keyInput.value.trim();
+                if (key) {
+                    sessionStorage.setItem(storageKey, key);
+                    window.OPENAI_API_URL = "https://api.openai.com/v1/chat/completions";
+                    window.OPENAI_API_KEY = key;
+                    status.textContent = "Key saved for this browser session.";
+                } else {
+                    sessionStorage.removeItem(storageKey);
+                    delete window.OPENAI_API_URL;
+                    delete window.OPENAI_API_KEY;
+                    status.textContent = "Saved key removed. Chat will use the usual service.";
+                }
+            });
+
+            const localHosts = ["localhost", "127.0.0.1", "127.0.0.2", "127.0.0.0"];
+            const chatEndpoint = localHosts.includes(window.location.hostname)
+                ? "http://127.0.0.1:5001/api/chat"
+                : (window.AI3_BACKEND_URL || "/api/chat");
+            const resolvedChatEndpoint = new URL(chatEndpoint, window.location.href).href;
+            const originalFetch = window.fetch.bind(window);
+
+            window.fetch = async (input, init) => {
+                const requestUrl = typeof input === "string" || input instanceof URL ? input.toString() : input && input.url;
+                let resolvedRequestUrl;
+                try {
+                    resolvedRequestUrl = new URL(requestUrl, window.location.href).href;
+                } catch {
+                    return originalFetch(input, init);
+                }
+
+                const key = sessionStorage.getItem(storageKey);
+                if (!key || resolvedRequestUrl !== resolvedChatEndpoint) {
+                    return originalFetch(input, init);
+                }
+
+                let payload;
+                try {
+                    payload = JSON.parse(init && init.body ? init.body : "{}");
+                } catch {
+                    return originalFetch(input, init);
+                }
+
+                const hasVisionContent = Array.isArray(payload.messages) && payload.messages.some(message =>
+                    Array.isArray(message.content) && message.content.some(part => part && part.type === "image_url")
+                );
+                const headers = new Headers(init && init.headers ? init.headers : undefined);
+                headers.set("Content-Type", "application/json");
+                headers.set("Authorization", `Bearer ${key}`);
+                const options = Object.assign({}, init || {}, {
+                    method: "POST",
+                    headers,
+                    body: JSON.stringify(Object.assign({}, payload, {
+                        model: hasVisionContent ? "gpt-4o" : "gpt-4o-mini"
+                    }))
+                });
+
+                return originalFetch("https://api.openai.com/v1/chat/completions", options);
+            };
+        })();
     </script>
     <script src="../scripts/ai_v3_main.js"></script>
 </body>
