@@ -1327,6 +1327,14 @@ test('file actions distinguish commands from questions and validate names', () =
     assert.strictEqual(parse('make a folder in the downloads directory').missing, 'name');
     assert.strictEqual(parse('make a folder in my Downloads').startIn, 'downloads');
     assert.strictEqual(parse('create a folder named Projects in Downloads').name, 'Projects');
+    assert.strictEqual(parse('create folder Projects').name, 'Projects');
+    assert.strictEqual(parse('make Research folder').name, 'Research');
+    const located = parse('create a folder named Projects in C:\\Users\\Synthetic\\Documents');
+    assert.strictEqual(located.name, 'Projects');
+    assert.strictEqual(located.startIn, 'documents');
+    assert.strictEqual(located.locationHint, 'C:\\Users\\Synthetic\\Documents');
+    assert.strictEqual(parse('create a word file named plan').name, 'plan.docx');
+    assert.strictEqual(parse('make a docx file called report.docx in Downloads').startIn, 'downloads');
     assert.strictEqual(parse('rename file old.txt to new.txt').type, 'rename');
     assert.strictEqual(parse('move file old.txt to folder Archive').type, 'move');
     assert.strictEqual(parse('delete folder Archive').type, 'delete');
@@ -1368,6 +1376,43 @@ test('file actions require confirmation and report actual filesystem outcomes', 
     assert.match(await run({ type: 'create', kind: 'directory', name: 'Projects' }), /Folder "Projects" is ready/);
     assert.match(await run({ type: 'create', kind: 'directory', name: 'Projects' }), /already exists/);
     assert.match(await run({ type: 'create', kind: 'file', name: 'demo.txt' }), /File "demo.txt" is ready/);
+    const docxBlob = { type: 'docx' };
+    const originalDocxFactory = actions.createDocumentArtifact;
+    actions.createDocumentArtifact = (format, title, content) => {
+        assert.strictEqual(format, 'docx');
+        assert.strictEqual(title, 'report');
+        assert.strictEqual(content, '');
+        return { blob: docxBlob };
+    };
+    let docxWritten = false;
+    files.set('report.docx', {
+        name: 'report.docx',
+        async createWritable() {
+            return {
+                async write(blob) { assert.strictEqual(blob, docxBlob); docxWritten = true; },
+                async close() {},
+                async abort() {}
+            };
+        }
+    });
+    assert.match(await run({ type: 'create', kind: 'file', name: 'report.docx' }), /already exists/);
+    files.delete('report.docx');
+    const originalGetFileHandle = parent.getFileHandle;
+    parent.getFileHandle = async (name, options) => {
+        const handle = await originalGetFileHandle(name, options);
+        if (name === 'report.docx' && options?.create) {
+            handle.createWritable = async () => ({
+                async write(blob) { assert.strictEqual(blob, docxBlob); docxWritten = true; },
+                async close() {},
+                async abort() {}
+            });
+        }
+        return handle;
+    };
+    assert.match(await run({ type: 'create', kind: 'file', name: 'report.docx' }), /File "report\.docx" is ready/);
+    assert.strictEqual(docxWritten, true);
+    parent.getFileHandle = originalGetFileHandle;
+    actions.createDocumentArtifact = originalDocxFactory;
     assert.match(await run({ type: 'delete', kind: 'file', name: 'demo.txt' }, false), /cancelled/);
     assert.ok(files.has('demo.txt'));
     assert.match(await run({ type: 'delete', kind: 'file', name: 'demo.txt' }), /Deleted/);
@@ -1418,6 +1463,14 @@ test('file action picker opens only on user click and reports its actual locatio
     assert.match(card.children[1].textContent, /ready in "Selected folder"/);
     assert.match(sandbox.conversationHistory[0].content, /Selected folder/);
     assert.strictEqual(card.children[2].disabled, true);
+    sandbox.offerLocalFileAction({
+        type: 'create', kind: 'directory', name: 'Plans',
+        startIn: 'documents', locationHint: 'C:\\Users\\Synthetic\\Documents'
+    });
+    const locatedCard = cards[1];
+    assert.match(locatedCard.children[1].textContent, /C:\\Users\\Synthetic\\Documents/);
+    await locatedCard.children[2].click();
+    assert.strictEqual(options.startIn, 'documents');
 });
 
 test('detectRequestedArtifactFormats recognizes image requests', () => {

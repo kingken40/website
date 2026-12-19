@@ -503,16 +503,53 @@ function parseLocalFileAction(message) {
     if (!/^(?:create|make|rename|move|delete|remove|organize|organise)\b/i.test(text) ||
         !/\b(?:file|files|folder|folders|directory|directories|downloads)\b/i.test(text)) return null;
     if (/^(?:create|make)\b/i.test(text) &&
-        !/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:file|folder|directory)\b/i.test(text)) return null;
-    const startIn = /\bdownloads\b/i.test(text) ? 'downloads' : undefined;
+        !/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:file|folder|directory)\b/i.test(text) &&
+        !/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:docx|word)\s+file\b/i.test(text) &&
+        !/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?[^"]+\s+(?:folder|directory)\s*$/i.test(text)) return null;
+    let locationHint;
+    const locationMatch = text.match(/\s+(?:in|inside|under|at)\s+["']?([A-Za-z]:\\.+?)["']?\s*$/i);
+    if (locationMatch) {
+        locationHint = locationMatch[1].replace(/[\\\/]+$/, '');
+        text = text.slice(0, locationMatch.index).trim();
+    }
+    const startIn = /(?:^|[\\\/])Downloads$/i.test(locationHint || '')
+        ? 'downloads'
+        : /(?:^|[\\\/])Documents$/i.test(locationHint || '')
+            ? 'documents'
+            : locationHint
+                ? undefined
+                : /\bdownloads\b/i.test(text)
+                    ? 'downloads'
+                    : /\bdocuments\b/i.test(text) ? 'documents' : undefined;
     const name = value => String(value || '').trim().replace(/^["']|["']$/g, '').trim();
     const safeName = value => validFolderName(value) && !/\s(?:in|inside|under|at|and|then|into)\s/i.test(value);
     let match = text.match(/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(folder|directory|file)(?:\s+(?:named|called)\s+(.+?))?(?:\s+(?:in|inside|under|at)\s+(?:(?:the|my)\s+)?(downloads)(?:\s+(?:folder|directory))?)?$/i);
     if (match) {
         const target = name(match[2]);
         const kind = /^file$/i.test(match[1]) ? 'file' : 'directory';
-        if (!target) return { type: 'create', kind, startIn, missing: 'name' };
-        if (safeName(target)) return { type: 'create', kind, name: target, startIn };
+        if (!target) return { type: 'create', kind, startIn, locationHint, missing: 'name' };
+        if (safeName(target)) return { type: 'create', kind, name: target, startIn, locationHint };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(folder|directory|file)\s+(.+?)(?:\s+(?:in|inside|under|at)\s+(?:(?:the|my)\s+)?(downloads)(?:\s+(?:folder|directory))?)?$/i);
+    if (match) {
+        const target = name(match[2]);
+        const kind = /^file$/i.test(match[1]) ? 'file' : 'directory';
+        if (safeName(target)) return { type: 'create', kind, name: target, startIn, locationHint };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(.+?)\s+(folder|directory)$/i);
+    if (match) {
+        const target = name(match[1]);
+        if (safeName(target)) return { type: 'create', kind: 'directory', name: target, startIn, locationHint };
+        return { type: 'invalid' };
+    }
+    match = text.match(/^(?:create|make)\s+(?:me\s+)?(?:a\s+)?(?:new\s+)?(?:docx|word)\s+file(?:\s+(?:named|called))?\s+(.+?)(?:\s+(?:in|inside|under|at)\s+(?:(?:the|my)\s+)?(downloads)(?:\s+(?:folder|directory))?)?$/i);
+    if (match) {
+        let target = name(match[1]);
+        if (target && !/\.docx$/i.test(target)) target += '.docx';
+        if (!target) return { type: 'create', kind: 'file', startIn, locationHint, missing: 'name' };
+        if (safeName(target)) return { type: 'create', kind: 'file', name: target, startIn, locationHint };
         return { type: 'invalid' };
     }
     match = text.match(/^rename\s+(?:the\s+)?(file|folder|directory)\s+(?:named\s+|called\s+)?(.+?)\s+to\s+(.+)$/i);
@@ -548,7 +585,26 @@ async function performLocalFileAction(parent, action, confirmAction) {
         } catch (error) {
             if (error.name !== 'NotFoundError') throw error;
         }
-        await lookup(parent, action.kind, action.name, { create: true });
+        const created = await lookup(parent, action.kind, action.name, { create: true });
+        if (action.kind === 'file' && /\.docx$/i.test(action.name)) {
+            if (typeof createDocumentArtifact !== 'function') {
+                await parent.removeEntry(action.name, { recursive: false });
+                throw new Error('DOCX creation is unavailable; no file was created.');
+            }
+            const artifact = createDocumentArtifact('docx', action.name.replace(/\.docx$/i, ''), '');
+            let writable;
+            try {
+                writable = await created.createWritable();
+                await writable.write(artifact.blob);
+                await writable.close();
+            } catch (error) {
+                if (writable) {
+                    try { await writable.abort(); } catch (abortError) { /* best effort cleanup */ }
+                }
+                try { await parent.removeEntry(action.name, { recursive: false }); } catch (cleanupError) { /* best effort cleanup */ }
+                throw error;
+            }
+        }
         return `${action.kind === 'file' ? 'File' : 'Folder'} "${action.name}" is ready in "${parent.name}".`;
     }
     const source = await lookup(parent, action.kind, action.name);
@@ -601,9 +657,13 @@ function offerLocalFileAction(action) {
     if (typeof window.showDirectoryPicker !== 'function') {
         status.textContent = 'This browser cannot grant directory access to AI5. Use a supported desktop browser, or manage files in your device file manager.';
     } else {
-        status.textContent = action.startIn === 'downloads'
-            ? 'Choose your Downloads folder in the picker. AI5 can only use the folder you choose.'
-            : 'Choose the parent folder containing the item and, for moves, the destination folder.';
+        status.textContent = action.locationHint
+            ? `Choose this requested location in the picker: ${action.locationHint}. AI5 cannot open an arbitrary path without your selection.`
+            : action.startIn === 'downloads'
+                ? 'Choose your Downloads folder in the picker. AI5 can only use the folder you choose.'
+                : action.startIn === 'documents'
+                    ? 'Choose your Documents folder in the picker. AI5 can only use the folder you choose.'
+                    : 'Choose the parent folder containing the item and, for moves, the destination folder.';
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'artifact-download-link';
