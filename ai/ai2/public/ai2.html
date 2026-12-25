@@ -163,6 +163,722 @@
             };
         })();
     </script>
-        <script src="../scripts/ai2.js"></script>
+        <script>
+/* ========================================
+   ENHANCED AI CHATBOT JAVASCRIPT
+======================================== */
+
+// Message history storage - Enhanced for sessions
+let chatHistory = JSON.parse(localStorage.getItem('chatHistory') || '[]');
+let chatSessions = JSON.parse(localStorage.getItem('chatSessions') || '[]');
+let currentSessionId = null;
+let messageCount = 0;
+
+// DOM elements
+const input = document.querySelector(".chat-input");
+const sendBtn = document.querySelector(".send-btn");
+const inputContainer = document.querySelector(".input-container");
+const charCounter = document.getElementById("charCounter");
+
+// ========================================
+// OPENAI API CONFIGURATION
+// ========================================
+const CHAT_API_URL = 'https://backend.fesinstitute.com/api/public/chat';
+const CHAT_USER_ID = 'ULeh2kO9bHWVDunMs0hUw1Zl1rR2';
+
+// ========================================
+// MAIN MESSAGE HANDLER
+// ========================================
+const handleMessage = async () => {
+    const message = input.value.trim();
+
+    if (!message) {
+        // Add shake animation to input if empty
+        input.style.animation = 'shake 0.5s ease-in-out';
+        setTimeout(() => input.style.animation = '', 500);
+        return;
+    }
+
+    // Add user message
+    addMessage(message, true);
+    saveToHistory(message, true);
+    input.value = "";
+
+    // Add typing indicator
+    const typingIndicator = createTypingIndicator();
+    inputContainer.insertAdjacentElement("beforebegin", typingIndicator);
+
+    // Disable input while processing
+    setInputState(false);
+    let timeoutId;
+
+    try {
+        // Simulate network delay for better UX (remove in production if API is fast)
+        await new Promise(resolve => setTimeout(resolve, 800));
+
+        console.log('🚀 Sending request to API...');
+
+        // Apply character limit
+        const MAX_LENGTH = 500;
+        if (message.length > MAX_LENGTH) {
+            typingIndicator.remove();
+            const errorMsg = `📏 Message too long (${message.length} characters, limit: ${MAX_LENGTH})
+
+✂️ Please shorten your message and try again.`;
+
+            await addMessage(errorMsg, false, false, 'error');
+            setInputState(true);
+            return;
+        }
+
+        const requestPayload = { message, uid: CHAT_USER_ID };
+
+        // Add timeout to prevent hanging requests
+        const controller = new AbortController();
+        timeoutId = setTimeout(() => controller.abort(), 30000);
+
+        const response = await fetch(CHAT_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(requestPayload),
+            signal: controller.signal
+        });
+
+        clearTimeout(timeoutId);
+
+        console.log('📡 Response received - Status:', response.status);
+
+        if (!response.ok) {
+            let errorText;
+            try {
+                errorText = await response.text();
+                console.error('🔧 DEBUG - Raw error response:', errorText);
+
+                // Try to parse as JSON for more details
+                try {
+                    const errorJson = JSON.parse(errorText);
+                    console.error('🔧 DEBUG - Parsed error JSON:', errorJson);
+                } catch (e) {
+                    console.error('🔧 DEBUG - Error response is not JSON');
+                }
+            } catch (e) {
+                errorText = 'Unable to read error response';
+                console.error('🔧 DEBUG - Could not read error response:', e);
+            }
+
+            throw new Error(`HTTP ${response.status}: ${response.statusText} | ${errorText}`);
+        }
+
+        const responseData = await response.json();
+        console.log('📦 Chat API response:', responseData);
+
+        if (!responseData) {
+            console.error('🔧 DEBUG - Response data is null/undefined');
+            throw new Error('Empty response from chat service');
+        }
+
+        const { reply, imageUrl } = responseData;
+        if (typeof reply !== 'string' || !reply.trim()) {
+            throw new Error('Invalid chat service response: missing reply');
+        }
+
+        // Remove typing indicator
+        typingIndicator.remove();
+
+        // Format and display response
+        const formattedText = formatBotResponse(reply);
+        const fullResponse = formattedText + (imageUrl ? `<img src="${imageUrl}" alt="Generated image">` : '');
+
+        await addMessage(fullResponse, false, true);
+        saveToHistory(reply, false);
+
+    } catch (error) {
+        clearTimeout(timeoutId);
+        console.error('🔧 DEBUG - Full error object:', error);
+        console.error('🔧 DEBUG - Error message:', error.message);
+
+        let errorMsg;
+
+        if (error.name === 'AbortError') {
+            errorMsg = '⏱️ Request timed out - The AI is taking too long to respond. Please try again.';
+        } else if (error.message.includes('fetch') || error.message.includes('Failed to fetch')) {
+            errorMsg = '🌐 Network error - Check your connection and try again.';
+        } else if (error.message.includes('HTTP 429')) {
+            errorMsg = '⏱️ Too many requests - Please wait a moment and try again.';
+        } else if (error.message.includes('HTTP 500')) {
+            errorMsg = '🔧 Server error - The AI service is temporarily unavailable.';
+        } else if (error.message.includes('insufficient_quota')) {
+            errorMsg = '💳 OpenAI quota exceeded - Please check your billing at https://platform.openai.com/settings/organization/billing';
+        } else {
+            errorMsg = `⚠️ Error: ${error.message.substring(0, 200)} - Please try again.`;
+        }
+
+        typingIndicator.remove();
+        await addMessage(errorMsg, false, false, 'error');
+    }
+
+    // Re-enable input
+    setInputState(true);
+    scrollToBottom();
+};
+
+// ========================================
+// MESSAGE DISPLAY FUNCTIONS
+// ========================================
+const addMessage = async (content, isUser, isHTML = false, type = 'normal') => {
+    const messageDiv = document.createElement('div');
+    messageDiv.className = `message ${isUser ? 'user-message' : type === 'error' ? 'error-message' : 'bot-message'}`;
+
+    if (isHTML) {
+        // Ensure consistent spacing in HTML content
+        messageDiv.innerHTML = content;
+    } else {
+        // For plain text, preserve line breaks but ensure consistent formatting
+        const formattedContent = content.replace(/\n/g, '<br>');
+        messageDiv.innerHTML = formattedContent;
+    }
+
+    inputContainer.insertAdjacentElement("beforebegin", messageDiv);
+
+    // Add entrance animation
+    messageDiv.style.opacity = '0';
+    messageDiv.style.transform = 'translateY(20px) scale(0.95)';
+
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    messageDiv.style.transition = 'all 0.4s ease-out';
+    messageDiv.style.opacity = '1';
+    messageDiv.style.transform = 'translateY(0) scale(1)';
+
+    messageCount++;
+    return messageDiv;
+};
+
+const createTypingIndicator = () => {
+    const indicator = document.createElement('div');
+    indicator.className = 'typing-indicator';
+    indicator.innerHTML = `
+        <div class="typing-dots">
+            <span></span><span></span><span></span>
+        </div>
+    `;
+    return indicator;
+};
+
+const formatBotResponse = (text) => {
+    // First, normalize line breaks to ensure consistent formatting
+    let formattedText = text
+        .replace(/\n{3,}/g, "\n\n") // Replace multiple line breaks with just two
+        .replace(/\n/g, "<br>") // Convert all line breaks to <br> tags
+        .replace(/###\s+(.*)/g, "<h3>$1</h3>")
+        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+        .replace(/^\s*-\s+(.+)/gm, "<li>$1</li>")
+        .replace(/^\s*\d+\.\s+(.+)/gm, "<li>$1</li>")
+        .replace(/(<li>.*<\/li>)/gs, "<ul>$1</ul>")
+        .replace(/<\/ul>\s*<ul>/g, ""); // Merge consecutive lists
+
+    // Ensure consistent spacing between paragraphs
+    formattedText = formattedText.replace(/<br><br>/g, "<br>");
+
+    return formattedText;
+};
+
+// ========================================
+// UTILITY FUNCTIONS
+// ========================================
+const setInputState = (enabled) => {
+    input.disabled = !enabled;
+    sendBtn.disabled = !enabled;
+    if (enabled) {
+        input.focus();
+    }
+};
+
+const scrollToBottom = () => {
+    setTimeout(() => {
+        window.scrollTo({
+            top: document.body.scrollHeight,
+            behavior: 'smooth'
+        });
+    }, 100);
+};
+
+// Derive a human-friendly title from messages
+const deriveSessionTitle = (messages) => {
+    if (!Array.isArray(messages) || messages.length === 0) return 'Untitled chat';
+    // Prefer first user message; fallback to first message
+    const firstUser = messages.find(m => m && m.isUser && typeof m.text === 'string');
+    const baseText = (firstUser?.text || messages[0]?.text || '').replace(/<[^>]*>/g, '').trim();
+    if (!baseText) return 'Untitled chat';
+    const words = baseText.split(/\s+/).slice(0, 7).join(' ');
+    // Capitalize first character
+    return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+const saveToHistory = (message, isUser) => {
+    // Use the enhanced save function
+    saveToHistoryEnhanced(message, isUser);
+};
+
+// ========================================
+// CHAT MANAGEMENT FUNCTIONS
+// ========================================
+
+// Start a brand new chat session
+const startNewChat = () => {
+    // Save any existing session
+    if (chatHistory.length > 0) {
+        saveCurrentSession();
+    }
+
+    // Reset in-memory and persisted history
+    chatHistory = [];
+    localStorage.setItem('chatHistory', JSON.stringify(chatHistory));
+
+    // New session id and counters
+    currentSessionId = Date.now().toString();
+    messageCount = 0;
+
+    // Clear UI messages but keep the initial greeting (first bot-message)
+    const messages = Array.from(document.querySelectorAll('.message'));
+    let keptGreeting = false;
+    messages.forEach(msg => {
+        if (!keptGreeting && msg.classList.contains('bot-message')) {
+            keptGreeting = true; // keep the first greeting
+            return;
+        }
+        msg.style.animation = 'slideOut 0.2s ease-in-out forwards';
+        setTimeout(() => msg.remove(), 200);
+    });
+
+    showNotification('🆕 New chat started');
+    setInputState(true);
+    scrollToBottom();
+};
+
+// Clear chat function
+const clearChat = () => {
+    const messages = document.querySelectorAll('.message:not(.bot-message):first-child');
+
+    if (messages.length <= 1) {
+        showNotification('No messages to clear');
+        return;
+    }
+
+    if (confirm('Clear current conversation? This cannot be undone.')) {
+        // Keep only the first bot greeting message
+        messages.forEach((msg, index) => {
+            if (index > 0) { // Keep first message
+                msg.style.animation = 'slideOut 0.3s ease-in-out forwards';
+                setTimeout(() => msg.remove(), 300);
+            }
+        });
+
+        // Clear history but save session
+        saveCurrentSession();
+        chatHistory = [];
+        localStorage.setItem('chatHistory', JSON.stringify(chatHistory));
+
+        showNotification('🗑️ Chat cleared');
+    }
+};
+
+// Show notification function
+const showNotification = (message) => {
+    const notification = document.createElement('div');
+    notification.style.cssText = `
+        position: fixed;
+        top: 20px;
+        right: 20px;
+        background: rgba(15, 142, 108, 0.95);
+        color: white;
+        padding: 12px 20px;
+        border-radius: 25px;
+        font-weight: 600;
+        z-index: 1000;
+        animation: slideInRight 0.3s ease-out;
+        backdrop-filter: blur(10px);
+    `;
+    notification.textContent = message;
+    document.body.appendChild(notification);
+
+    setTimeout(() => {
+        notification.style.animation = 'slideOutRight 0.3s ease-in-out';
+        setTimeout(() => notification.remove(), 300);
+    }, 3000);
+};
+
+// Dark theme toggle
+const toggleTheme = () => {
+    const isDarkTheme = document.body.style.background.includes('2c3e50');
+
+    if (isDarkTheme) {
+        document.body.style.background = 'linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%)';
+        document.body.style.color = '#333';
+    } else {
+        document.body.style.background = 'linear-gradient(135deg, #2c3e50, #34495e)';
+        document.body.style.color = '#ecf0f1';
+    }
+
+    const theme = isDarkTheme ? 'light' : 'dark';
+    localStorage.setItem('chatTheme', theme);
+    showNotification(`🎨 ${theme.charAt(0).toUpperCase() + theme.slice(1)} theme activated`);
+};
+
+// Export chat function
+const exportChat = () => {
+    if (chatHistory.length === 0) {
+        showNotification('No messages to export');
+        return;
+    }
+
+    const timestamp = new Date().toLocaleString();
+    let exportText = `Chat Export - ${timestamp}\n`;
+    exportText += `${'='.repeat(50)}\n\n`;
+
+    chatHistory.forEach(msg => {
+        const time = new Date(msg.timestamp).toLocaleTimeString();
+        const sender = msg.isUser ? 'You' : 'AI Bot';
+        const cleanText = msg.text.replace(/<[^>]*>/g, ''); // Remove HTML
+        exportText += `[${time}] ${sender}: ${cleanText}\n\n`;
+    });
+
+    const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `chat-export-${new Date().toISOString().split('T')[0]}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    showNotification('💾 Chat exported!');
+};
+
+// Session management functions
+const initializeSession = () => {
+    if (!currentSessionId) {
+        currentSessionId = Date.now().toString();
+        messageCount = 0;
+    }
+};
+
+const saveCurrentSession = () => {
+    if (chatHistory.length === 0) return;
+
+    const existing = chatSessions.find(s => s.id === currentSessionId);
+    const sessionTitle = existing?.title || deriveSessionTitle(chatHistory);
+
+    const sessionData = {
+        id: currentSessionId,
+        date: new Date().toLocaleDateString(),
+        time: new Date().toLocaleTimeString(),
+        title: sessionTitle,
+        messages: [...chatHistory],
+        messageCount: chatHistory.length,
+        lastUpdated: Date.now()
+    };
+
+    // Update existing session or add new one
+    const existingIndex = chatSessions.findIndex(s => s.id === currentSessionId);
+    if (existingIndex !== -1) {
+        chatSessions[existingIndex] = sessionData;
+    } else {
+        chatSessions.push(sessionData);
+    }
+
+    // Keep only last 50 sessions
+    if (chatSessions.length > 50) {
+        chatSessions = chatSessions.slice(-50);
+    }
+
+    localStorage.setItem('chatSessions', JSON.stringify(chatSessions));
+};
+
+// History panel functions
+const toggleHistory = () => {
+    const modal = document.getElementById('historyModal');
+    if (modal.classList.contains('show')) {
+        modal.classList.remove('show');
+        setTimeout(() => modal.style.display = 'none', 300);
+    } else {
+        loadHistoryList();
+        modal.style.display = 'flex';
+        setTimeout(() => modal.classList.add('show'), 10);
+    }
+};
+
+const loadHistoryList = () => {
+    const historyList = document.getElementById('historyList');
+
+    if (chatSessions.length === 0) {
+        historyList.innerHTML = `
+            <div class="empty-history">
+                <div class="empty-history-icon">📝</div>
+                <div>No chat history yet</div>
+                <div style="font-size: 14px; color: #999; margin-top: 8px;">
+                    Start a conversation to see your history here
+                </div>
+            </div>
+        `;
+        return;
+    }
+
+    // Sort sessions by last updated (newest first)
+    const sortedSessions = [...chatSessions].sort((a, b) => b.lastUpdated - a.lastUpdated);
+
+    historyList.innerHTML = sortedSessions.map(session => {
+        const safeTitle = session.title || deriveSessionTitle(session.messages);
+        return `
+        <div class="history-session" onclick="loadSession('${session.id}')">
+            <div class="session-header">
+                <div>
+                    <div class="session-title">${safeTitle}</div>
+                    <div class="session-date">${session.date}</div>
+                </div>
+                <div style="display: flex; align-items: center;">
+                    <div class="session-count">${session.messageCount} messages</div>
+                    <button class="delete-session-btn" onclick="event.stopPropagation(); deleteSession('${session.id}')">×</button>
+                </div>
+            </div>
+            <div class="session-preview">
+                ${session.messages.slice(-2).map(msg => {
+                    const cleanText = (msg.text || '').replace(/<[^>]*>/g, '').substring(0, 100);
+                    return `${msg.isUser ? 'You' : 'AI'}: ${cleanText}${cleanText.length === 100 ? '...' : ''}`;
+                }).join(' | ')}
+            </div>
+        </div>
+        `;
+    }).join('');
+};
+
+const loadSession = (sessionId) => {
+    const session = chatSessions.find(s => s.id === sessionId);
+    if (!session) return;
+
+    // Save current session before switching
+    saveCurrentSession();
+
+    // Clear current messages
+    document.querySelectorAll('.message').forEach(msg => msg.remove());
+
+    // Load session data
+    chatHistory = [...session.messages];
+    currentSessionId = sessionId;
+    messageCount = chatHistory.length;
+
+    // Display messages
+    chatHistory.forEach(msg => {
+        addMessage(msg.text, msg.isUser, true);
+    });
+
+    toggleHistory();
+    scrollToBottom();
+    showNotification(`📋 Loaded session from ${session.date}`);
+};
+
+const deleteSession = (sessionId) => {
+    if (confirm('Delete this chat session? This cannot be undone.')) {
+        chatSessions = chatSessions.filter(s => s.id !== sessionId);
+        localStorage.setItem('chatSessions', JSON.stringify(chatSessions));
+        loadHistoryList();
+        showNotification('🗑️ Session deleted');
+    }
+};
+
+const clearAllHistory = () => {
+    const totalSessions = chatSessions.length;
+    const totalMessages = chatSessions.reduce((sum, session) => sum + session.messageCount, 0);
+
+    if (totalSessions === 0) {
+        showNotification('No history to clear');
+        return;
+    }
+
+    if (confirm(`Delete ALL chat history?\n\nThis will permanently delete ${totalSessions} sessions (${totalMessages} total messages).\n\nThis cannot be undone.`)) {
+        chatSessions = [];
+        localStorage.removeItem('chatSessions');
+        loadHistoryList();
+        showNotification('🗑️ All history deleted');
+    }
+};
+
+// Export all history
+const exportAllHistory = () => {
+    if (chatSessions.length === 0) {
+        showNotification('No history to export');
+        return;
+    }
+
+    const timestamp = new Date().toLocaleString();
+    let exportText = `Complete Chat History Export\n`;
+    exportText += `Generated: ${timestamp}\n`;
+    exportText += `Total Sessions: ${chatSessions.length}\n`;
+    exportText += `${'='.repeat(60)}\n\n`;
+
+    chatSessions.forEach((session, index) => {
+        exportText += `SESSION ${index + 1}: ${session.date}\n`;
+        exportText += `Time: ${session.time}\n`;
+        exportText += `Messages: ${session.messageCount}\n`;
+        exportText += `${'-'.repeat(40)}\n\n`;
+
+        session.messages.forEach(msg => {
+            const time = new Date(msg.timestamp).toLocaleTimeString();
+            const sender = msg.isUser ? 'You' : 'AI Bot';
+            const cleanText = msg.text.replace(/<[^>]*>/g, ''); // Remove HTML
+            exportText += `[${time}] ${sender}: ${cleanText}\n\n`;
+        });
+
+        exportText += `\n${'='.repeat(60)}\n\n`;
+    });
+
+    const blob = new Blob([exportText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `complete-chat-history-${new Date().toISOString().split('T')[0]}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+
+    showNotification('💾 Complete history exported!');
+};
+
+// Close modal when clicking outside
+document.getElementById('historyModal').addEventListener('click', (e) => {
+    if (e.target.id === 'historyModal') {
+        toggleHistory();
+    }
+});
+
+// Enhanced save function - save session when messages are added
+const saveToHistoryEnhanced = (message, isUser) => {
+    initializeSession();
+
+    chatHistory.push({
+        text: message,
+        timestamp: Date.now(),
+        isUser: isUser,
+        id: messageCount,
+        sessionId: currentSessionId
+    });
+
+    // Limit current session to 100 messages
+    if (chatHistory.length > 100) {
+        chatHistory = chatHistory.slice(-100);
+    }
+
+    localStorage.setItem('chatHistory', JSON.stringify(chatHistory));
+
+    // Auto-save session after each message
+    saveCurrentSession();
+};
+
+// ========================================
+// CHARACTER COUNTER & INPUT VALIDATION
+// ========================================
+
+const MAX_CHAR_LIMIT = 500; // API character limit
+
+const updateCharCounter = () => {
+    const length = input.value.length;
+
+    // Show different emojis based on input length
+    if (length === 0) {
+        charCounter.textContent = '💬';
+    } else if (length > MAX_CHAR_LIMIT * 0.8) {
+        charCounter.textContent = '⚠️';
+        charCounter.className = 'char-counter warning';
+    } else {
+        charCounter.textContent = '✏️';
+        charCounter.className = 'char-counter';
+    }
+
+    // Disable send button if over limit
+    if (length > MAX_CHAR_LIMIT) {
+        sendBtn.disabled = true;
+        sendBtn.style.opacity = '0.5';
+    } else {
+        sendBtn.disabled = false;
+        sendBtn.style.opacity = '1';
+    }
+};
+
+// ========================================
+// EVENT LISTENERS
+// ========================================
+sendBtn.addEventListener('click', handleMessage);
+
+input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
+        e.preventDefault();
+        handleMessage();
+    }
+});
+
+// Character counter event listeners
+input.addEventListener('input', updateCharCounter);
+input.addEventListener('keyup', updateCharCounter);
+
+// Auto-focus input on page load
+window.addEventListener('load', () => {
+    input.focus();
+    scrollToBottom();
+    updateCharCounter(); // Initialize character counter
+});
+
+// Close history modal with Escape key
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        const modal = document.getElementById('historyModal');
+        if (modal.classList.contains('show')) {
+            toggleHistory();
+        }
+    }
+});
+
+// Add shake animation keyframes
+const shakeKeyframes = `
+    @keyframes shake {
+        0%, 100% { transform: translateX(0); }
+        25% { transform: translateX(-5px); }
+        75% { transform: translateX(5px); }
+    }
+    @keyframes slideInRight {
+        from { transform: translateX(100%); opacity: 0; }
+        to { transform: translateX(0); opacity: 1; }
+    }
+    @keyframes slideOutRight {
+        from { transform: translateX(0); opacity: 1; }
+        to { transform: translateX(100%); opacity: 0; }
+    }
+    @keyframes slideOut {
+        to { transform: translateY(-20px) scale(0.9); opacity: 0; }
+    }
+`;
+
+const style = document.createElement('style');
+style.textContent = shakeKeyframes;
+document.head.appendChild(style);
+
+// ========================================
+// INITIALIZATION
+// ========================================
+
+// Initialize session on load
+initializeSession();
+
+console.log('🤖 Enhanced AI Chatbot with History loaded successfully!');
+console.log(`📊 Current session: ${chatHistory.length} messages`);
+console.log(`📋 Total saved sessions: ${chatSessions.length}`);
+
+// Welcome message with delay
+setTimeout(() => {
+    const sessionCount = chatSessions.length > 0 ? ` (${chatSessions.length} sessions saved)` : '';
+    showNotification(`🚀 Enhanced chatbot ready!${sessionCount}`);
+}, 1000);
+</script>
     </body>
 </html>

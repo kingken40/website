@@ -24,7 +24,7 @@ const fileUploadMenu = document.getElementById('fileUploadMenu');
 // API keys are now managed via Settings (localStorage)
 let GROQ_API_KEY = '';
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
-const GROQ_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_MODEL = 'openai/gpt-oss-120b';
 
 // OpenAI API - for vision/image analysis
 let OPENAI_API_KEY = '';
@@ -492,7 +492,7 @@ const sendMessage = async () => {
         const apiUrl = useOpenAI ? OPENAI_API_URL : GROQ_API_URL;
         const apiKey = useOpenAI ? OPENAI_API_KEY : GROQ_API_KEY;
         const model = useOpenAI ? OPENAI_VISION_MODEL : GROQ_MODEL;
-        const apiName = useOpenAI ? 'OpenAI (GPT-4o Vision)' : 'Groq (Llama)';
+        const apiName = useOpenAI ? 'OpenAI (GPT-4o Vision)' : 'Groq (GPT-OSS 120B)';
         
         console.log(`🚀 Sending request to ${apiName}...`);
         console.log('🎭 Current personality:', currentPersonality);
@@ -1819,19 +1819,42 @@ const startNewChat = () => {
     console.log('🆕 New chat session started');
 };
 
+const sessionDisplayTitle = (session) => {
+    const title = typeof session.title === 'string' ? session.title.trim() : '';
+    if (title && !/^(?:session\s+\d+|new conversation)$/i.test(title)) return title;
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    for (const message of messages) {
+        if (!message || !message.isUser || typeof message.text !== 'string') continue;
+        const text = message.text.replace(/<[^>]*>/g, '').replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+        if (text) return text.length > 50 ? text.slice(0, 47) + '...' : text;
+    }
+    return title || 'Untitled conversation';
+};
+
+const sessionDisplayDate = (session) => {
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    const candidates = [session.timestamp, session.lastUpdated];
+    if (session.date) candidates.push(`${session.date} ${session.time || ''}`.trim());
+    candidates.push(...messages.map(message => message && message.timestamp));
+    for (const value of candidates) {
+        if (value === undefined || value === null || value === '') continue;
+        const date = new Date(value);
+        if (!Number.isNaN(date.getTime())) return date;
+    }
+    return null;
+};
+
+const escapeSessionText = (value) => String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+})[character]);
+
 const saveCurrentSession = () => {
     if (chatHistory.length === 0) return;
     
     const sessions = JSON.parse(localStorage.getItem('chatSessions') || '[]');
     
     // Generate meaningful title from first user message
-    const firstUserMessage = chatHistory.find(msg => msg.isUser);
-    let sessionTitle = 'New Conversation';
-    if (firstUserMessage) {
-        // Clean the message and truncate to reasonable length
-        const cleanMessage = firstUserMessage.text.replace(/<[^>]*>/g, '').replace(/\*\*.*?\*\*/g, '').trim();
-        sessionTitle = cleanMessage.length > 50 ? cleanMessage.substring(0, 47) + '...' : cleanMessage;
-    }
+    const sessionTitle = sessionDisplayTitle({ messages: chatHistory });
     
     // Get active course information
     let courseContext = null;
@@ -2264,17 +2287,7 @@ const loadChatHistory = (container) => {
     }
     
     // Sort sessions by timestamp (most recent first) - enhanced sorting
-    sessions.sort((a, b) => {
-        const dateA = new Date(a.timestamp);
-        const dateB = new Date(b.timestamp);
-        
-        // Fallback to session creation order if timestamps are invalid
-        if (isNaN(dateA.getTime()) || isNaN(dateB.getTime())) {
-            return (b.sessionNumber || 0) - (a.sessionNumber || 0);
-        }
-        
-        return dateB.getTime() - dateA.getTime();
-    });
+    sessions.sort((a, b) => (sessionDisplayDate(b)?.getTime() || 0) - (sessionDisplayDate(a)?.getTime() || 0));
     
     console.log('📋 Chat History Sorted (newest first):', sessions.map(s => ({
         title: s.title?.substring(0, 30) + '...',
@@ -2283,13 +2296,13 @@ const loadChatHistory = (container) => {
     })));
     
     container.innerHTML = sessions.map(session => {
-        const date = new Date(session.timestamp);
-        const formattedDate = date.toLocaleDateString('en-US', {
+        const date = sessionDisplayDate(session);
+        const formattedDate = date && date.toLocaleDateString('en-US', {
             month: 'short',
             day: 'numeric',
             year: 'numeric'
         });
-        const formattedTime = date.toLocaleTimeString('en-US', {
+        const formattedTime = date && date.toLocaleTimeString('en-US', {
             hour: 'numeric',
             minute: '2-digit',
             hour12: true
@@ -2298,11 +2311,11 @@ const loadChatHistory = (container) => {
         const personality = personalities[session.personality] || personalities.assistant;
         
         // Use meaningful title or fallback to generic session number
-        const sessionTitle = session.title || `Session ${session.sessionNumber || sessions.indexOf(session) + 1}`;
+        const sessionTitle = sessionDisplayTitle(session);
         
         // Check if this is today's session
         const today = new Date().toDateString();
-        const sessionDate = new Date(session.timestamp).toDateString();
+        const sessionDate = date && date.toDateString();
         const isToday = today === sessionDate;
         
         // Check if this is the current active session
@@ -2322,10 +2335,10 @@ const loadChatHistory = (container) => {
             <div class="history-item ${isCurrentSession ? 'current-session' : ''}" onclick="loadSession('${session.id}')">
                 <div class="history-session-info">
                     <div class="history-session-title">
-                        ${sessionTitle} ${badges}
+                        ${escapeSessionText(sessionTitle)} ${badges}
                     </div>
                     <div class="history-session-time">
-                        ${formattedDate} at ${formattedTime}
+                        ${date ? `${formattedDate} at ${formattedTime}` : 'Date unavailable'}
                     </div>
                 ${courseInfo}
                 </div>
@@ -2739,27 +2752,23 @@ const showContextSessions = () => {
         sessionsList.innerHTML = '<div class="no-history">No saved sessions available.</div>';
     } else {
         // Sort sessions by timestamp (most recent first)
-        sessions.sort((a, b) => {
-            const dateA = new Date(a.timestamp);
-            const dateB = new Date(b.timestamp);
-            return dateB.getTime() - dateA.getTime();
-        });
+        sessions.sort((a, b) => (sessionDisplayDate(b)?.getTime() || 0) - (sessionDisplayDate(a)?.getTime() || 0));
         
         sessionsList.innerHTML = sessions.map(session => {
-            const date = new Date(session.timestamp);
-            const formattedDate = date.toLocaleDateString('en-US', {
+            const date = sessionDisplayDate(session);
+            const formattedDate = date && date.toLocaleDateString('en-US', {
                 month: 'short',
                 day: 'numeric',
                 year: 'numeric'
             });
-            const formattedTime = date.toLocaleTimeString('en-US', {
+            const formattedTime = date && date.toLocaleTimeString('en-US', {
                 hour: 'numeric',
                 minute: '2-digit',
                 hour12: true
             });
             
             const personality = personalities[session.personality] || personalities.assistant;
-            const sessionTitle = session.title || `Session ${sessions.indexOf(session) + 1}`;
+            const sessionTitle = sessionDisplayTitle(session);
             const isSelected = window.selectedPastSessions.includes(session.id);
             const isCurrentSession = session.id === currentSessionId;
             
@@ -2769,11 +2778,11 @@ const showContextSessions = () => {
                         <input type="checkbox" ${isSelected ? 'checked' : ''} ${isCurrentSession ? 'disabled' : ''} style="width: 20px; height: 20px; cursor: pointer;" onclick="event.stopPropagation(); toggleContextSession('${session.id}')">
                         <div style="flex: 1;">
                             <div style="font-weight: bold; margin-bottom: 5px;">
-                                ${sessionTitle}
+                                ${escapeSessionText(sessionTitle)}
                                 ${isCurrentSession ? '<span style="color: #FFD700; font-size: 12px;"> (Current Session)</span>' : ''}
                             </div>
                             <div style="font-size: 12px; opacity: 0.8;">
-                                ${formattedDate} at ${formattedTime}
+                                ${date ? `${formattedDate} at ${formattedTime}` : 'Date unavailable'}
                             </div>
                             <div style="font-size: 12px; margin-top: 5px;">
                                 <span style="color: #FFD700;">${personality.name}</span>
